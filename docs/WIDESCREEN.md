@@ -590,7 +590,7 @@ zoom-out 2 62 x 28.  `Z` never touches the simulation (no refill, no RNG change)
 ring is shown.  In zoom-out 2 nothing is scenery any more: enemies walk, turn and shoot across the whole picture,
 lifts and platforms move, doors are drawn, water and lava animate, and shots fly to its edges.  The 3/4 dimming
 (`shade_scenery`, main.c) is driven by `render_live_span`, so it now shades only columns that really are past the
-ring: a map that takes a smaller E, or a cavern entered before `W` was pressed.  With `W` off the game is the
+ring: a map that takes a smaller E (and, until 8.5, a cavern entered before `W` was pressed).  With `W` off the game is the
 original, byte for byte.
 
 **Why 17 and not 13.**  Step 4 sized the ring so that the zoom-out 2 picture (62 columns) *is* the ring (E 13).
@@ -628,19 +628,17 @@ original window's 18 rows.  With E > 0 they mean the zoom-out 2 picture's rows -
 below the view), the shots' row kill (8388: a shot leaving the view's rows dies, as one leaving the window does) and
 the 315C cell animation (now 62 x 28 cells, row-major from row -5).  E 0 is unchanged.
 
-**W mid-cavern: next map entry.**  The ring is fixed per map (every ring column in the game -- camera, records,
-shots, fixtures, arches -- is in its geometry), so `W` sets the request (`wide_sim_e` in main.c: 17 with the wide
-view on in MCGA, else 0; `ZEL_RING_EXTRA` still overrides it) and the next `game_place` applies it: a door, a cave
-mouth, a death's restart, a state load's re-entry.  Pressed in a cavern whose ring is the other one, the flash reads
-*WIDE ON - FULL WIDTH: NEXT AREA*.  Until then the view shows what the ring has: W on in an E 0 cavern is step 2's
-view (zoom-out 2 shades 13 columns a side), W off in an E 17 cavern draws the middle 28 columns of the wide ring in
-the 320 frame.  Deterministic, nothing is refilled under the player's feet; refilling at once was rejected because
-it would have to re-home the live records, shots and fixtures mid-frame.
+**W mid-cavern: next map entry** (step 5; superseded by 8.5, which applies it at once).  The ring is fixed per map
+(every ring column in the game -- camera, records, shots, fixtures, arches -- is in its geometry), so step 5 had `W` set
+the request (`wide_sim_e` in main.c: 17 with the wide view on in MCGA, else 0; `ZEL_RING_EXTRA` still overrides it) and
+the next `game_place` apply it: a door, a cave mouth, a death's restart, a state load's re-entry.  Until then the view
+showed what the ring had: W on in an E 0 cavern was step 2's view (zoom-out 2 shades 13 columns a side).
 
 **Boss rooms, saves, the engine paths.**  Boss maps and rooms keep E 0 (section 3), so entering one from a wide
 cavern is a map entry to the original ring and the room is drawn in the 320 frame as before; leaving it re-enters a
 cavern at the requested E.  A state saved in a boss room is version 1 (E 0) and loads in a wide run; a state saved in
-a wide cavern is version 2 (8.3) and keeps its E.  `--trace`, `--headless`, `--screenshot` and the harness force the
+a wide cavern is version 2 (8.3) and loads with its E (an interactive run then re-lays it out for the E it asks for,
+8.5).  `--trace`, `--headless`, `--screenshot` and the harness force the
 wide view off, so they run E 0; `ZEL_RING_EXTRA` with `--trace` is still forced to 0.
 
 **Tests** (`make test` 2905 assertions).  `test_combat` `wide ai`: every class of all 8 AI overlays on a flat map,
@@ -677,5 +675,56 @@ views of the same hero position are byte-identical, and `pos_of` reaches the who
 **Known gaps.**  (1) Aggro ranges are the original's (2.1 row 5, step 8): an enemy 20 columns out patrols and shoots
 straight ahead but only chases from its old reach.  (2) MP84 runs E 11 and MP62 E 16, so their zoom-out 2 shows 2 /
 0 columns of scenery and the hidden spawn margin is partly inside the picture there.  (3) `W` mid-cavern applies at
-the next map entry.  (4) Shots in the half-way swing picture above the window's top row are not redrawn (cosmetic,
+the next map entry (fixed by 8.5).  (4) Shots in the half-way swing picture above the window's top row are not redrawn (cosmetic,
 one half-frame).  (5) The town, the boss rooms and the 320 screens are unchanged (steps 7, 9).
+
+### 8.5 The relayout: W and state loads take effect at once (issue #126)
+
+**The report.**  Playing the web build (web-v0.19.0) with the wide view and zoom-out 2: *"the further zoomout still doesn't
+show enemies"*.  **The cause** (measured on a droplet): a cavern entered fresh with W on is fine -- every cavern map's
+enemies are alive in the map's record table at load (no cavern relies on the respawn band to populate it: no record
+starts dead with a home column), and `enemies_update` makes every one within the 70-column ring live from the first frame: MP20 averages 7.3 enemies inside the original window
+and 8.3 outside it per frame, MP40 2.9 / 9.6, MP81 10.6 / 9.3).  What was empty was a cavern whose ring was still E 0:
+**a realtime state load keeps the E it was saved with** (a state saved with the wide view off, or before step 5, is
+version 1, E 0) and **W pressed mid-cavern waited for the next map entry**.  The player, who uses quick save / load a
+lot, was mostly playing E 0 rings: zoom-out 2 then shows 13 columns a side of map scenery, shaded a quarter, with
+nothing simulated in them -- no enemies.  Reproduced natively (Xvfb, `ZEL_PRESENT_DUMP`): Helada's MP40 entered from a
+state saved at E 0, quick-loaded into a wide zoom-out 2 run, shows no enemy past the original ring; after the fix the
+same load shows the slime and the two shell crawlers out to the right, live (`~/sessions/zeliard/shots/wide-enemies/`).
+
+**The fix: `game_relayout(g, e)`** (physics.c) re-lays the live cavern state out for a ring of the requested E, and
+`game_wide_sync(g)` calls it when the map the hero is on runs another E than the request gives it (`game_wide_for_map`).
+The front end calls `game_wide_sync` at the frame boundary (main.c `state_frame_done`: after any queued state save or
+load, the same point a state load resumes from), so it covers both a state load whose E is not the requested one and a W
+press (the toggle only sets the request; the ring follows at the end of that frame).  The relayout keeps the game state
+and only changes its geometry, with d = E new - E old:
+* the hero stays on his map cell: `hero_scr_col` (and the drawn / blade bookkeeping columns) move by +d, `scroll_col` by
+  -d, so `scroll_col + ring column` is the same map column for every column both rings have;
+* those columns are copied as they are, ring and `bg_ring` (markers, the cells under fixtures, animated cells, arches);
+* the other columns come in from the map as a scrolled-in column does (`ring_put_column`), and the live records
+  standing in them get their markers, here with the cell under the marker saved in `under_sprite` (a scroll's
+  6771/68FF leaves the old one; with up to 34 columns arriving at once that would punch holes in the background);
+* every live record's `rcol` is recomputed; one past a shrinking ring's edges goes dormant, as one scrolled out does;
+* shots, their drawn columns and the shot pictures move by d; one past the new ring's edges dies (col 0, as 8379 kills
+  one leaving the window);
+* the fixtures that reach a new column and the door arches are drawn at once (they are redrawn every frame anyway), so
+  a picture rendered before the next step (paused) is whole.
+It is a function of the state and E only, so it is deterministic.  Not run in a town (the next cavern entry takes the
+request), a boss map or room (E 0 by rule on both sides), while a screen owns the loop (status, the Tear) or during the
+walk-in (the entry has just taken the request; the records are not on the ring yet).  While paused the game does not
+step, so a W pressed then is applied when it steps again.  The OSD now just says *WIDE ON* / *WIDE OFF*.
+
+Re-entering the map at the requested E (`game_place` at the hero's cell) was the other candidate: simpler, but it
+resets every record to the map's (killed enemies back), the fixtures, the shots and the hero's motion, so a quick load
+would not give the moment that was saved.  The relayout keeps all of it.
+
+**Wide off is untouched.**  The engine paths ask for E 0 and run E 0, so `game_wide_sync` never changes anything there
+and `--trace` never calls it: the port's traces of all 85 scenarios with their 50680 PNGs are byte-identical to `main`'s
+(0e6c884).  **Tests** (`test_playthrough` `state_wide_relayout`, 20 assertions): MP20 entered at E 0 and re-laid out
+for 17 -- the hero keeps his map cell, the old 36 columns are the new ring's middle byte for byte (ring and bg), the new
+columns hold the map plus markers / arches / fixtures, every live record has its marker, 6 enemies are live outside the
+original ring at once, the shots keep their map columns -- and back to 0 gives the original ring, bg and camera byte for
+byte; an E 0 state loaded into an E 17 run and synced keeps 6 enemies live outside the original ring for 60 frames
+(5 of them moved), twice with the same fingerprint; E 17 -> 0 keeps the middle 36 columns and the game runs on; no
+relayout during the walk-in.  Clean under ASan + UBSan (the test and the interactive load / W runs).
+

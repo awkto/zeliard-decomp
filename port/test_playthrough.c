@@ -655,6 +655,141 @@ static void state_wide_unit(const char *dir)
     shell_free(&ss);
 }
 
+/* #126: the relayout (game_relayout / game_wide_sync).  A cavern run with the original ring (a state saved with
+ * the wide view off) is re-laid out for E 17 at a frame boundary: the hero keeps his map cell, the 36 columns it
+ * had are the middle of the new ring as they were, the records standing in the new columns are live at once
+ * (their marker in the ring), shots keep their map cells; it is deterministic, and going back to E 0 gives the
+ * original ring back byte for byte.  The other way (E 17 -> 0) keeps the middle 36 columns and puts the rest
+ * to sleep. */
+static int relay_live_outside(const Game *g, int e0_reach)
+{
+    int n = 0, hc = game_hero_map_col(g), w = g->map->width;
+    for (int i = 0; i < g->nobj; i++) {
+        const MapObj *o = &g->obj[i];
+        if ((o->col >> 8) == 0xFF || o->rcol == 0xFF || (o->type & 0x18)) continue;
+        int d = ((int)o->col - hc) % w; if (d < 0) d += w; if (d > w / 2) d -= w;
+        if (d < -e0_reach || d > e0_reach) n++;
+    }
+    return n;
+}
+static int relay_markers_ok(const Game *g)
+{
+    for (int i = 0; i < g->nobj; i++) {
+        const MapObj *o = &g->obj[i];
+        if ((o->col >> 8) == 0xFF || o->rcol == 0xFF) continue;
+        uint8_t v = g->ring[game_ring_index(g, o->row, o->rcol)];
+        if (!(v & 0x80)) return 0;
+    }
+    return 1;
+}
+static void state_wide_relayout(const char *dir)
+{
+    static Shell ss;
+    static uint8_t ring0[RING_CAP], bg0[RING_CAP];
+    shell_free(&ss); memset(&ss, 0, sizeof ss);
+    ss.quiet = 1;
+    if (shell_init(&ss, dir, 0)) { ck(0, "relayout: shell_init"); return; }
+    Game *g = &ss.g;
+    g->wide_req = 0;
+    if (!shell_enter_cavern(&ss, 2, 171, 55, 0, 0)) { ck(0, "relayout: entering MP20"); shell_free(&ss); return; }
+    g->hp = g->max_hp = 9999;
+    for (int f = 0; f < 60; f++) { g->dirs = f < 45 ? 0 : f < 52 ? DIR_RIGHT : DIR_LEFT; game_step(g); g->hp = 9999; }
+    ck(!g->walk_in && g->wide == 0 && game_wide_sync(g) == 0, "relayout: a run that asks for E 0 in an E 0 cavern is left alone");
+    const char *path = "/tmp/zel_state_relayout.bin";
+    ck(savestate_save(&ss, path, 60, g->rng_calls) == 0, "relayout: an E 0 state is written");
+    memcpy(ring0, g->ring, RING_SIZE_ORIG); memcpy(bg0, g->bg_ring, RING_SIZE_ORIG);
+    const int sc0 = g->scroll_col, hsc0 = g->hero_scr_col, hmc = game_hero_map_col(g), hmr = game_hero_map_row(g);
+    int shot_mc[MAX_SHOTS + 1], nsh = 0;
+    for (int i = 0; i <= MAX_SHOTS && g->shots[i].col != 0xFF; i++, nsh++)
+        shot_mc[i] = g->shots[i].col ? (g->scroll_col + g->shots[i].col) % g->map->width : -1;
+
+    /* E 0 -> 17 */
+    g->wide_req = WIDE_E_MAX;
+    int synced = game_wide_sync(g);
+    ck(synced == 1 && g->wide == WIDE_E_MAX && ring_w(g) == 70, "relayout: MP20 re-laid out for E %d (stride %d)", g->wide, ring_w(g));
+    ck(game_hero_map_col(g) == hmc && game_hero_map_row(g) == hmr && g->hero_scr_col == hsc0 + WIDE_E_MAX,
+       "relayout: the hero keeps his map cell (%d,%d), pinned at %d", game_hero_map_col(g), game_hero_map_row(g), g->hero_scr_col);
+    int mid = 1, fresh = 1;
+    for (int r = 0; r < RING_H; r++)
+        for (int c = 0; c < 70; c++) {
+            uint8_t v = g->ring[r * 70 + c];
+            if (c >= WIDE_E_MAX && c < WIDE_E_MAX + 36) { if (v != ring0[r * 36 + c - WIDE_E_MAX] || g->bg_ring[r * 70 + c] != bg0[r * 36 + c - WIDE_E_MAX]) mid = 0; }
+            else if (!(v & 0x80) && v != g->map->grid[(g->scroll_col + c) % g->map->width][r]) {
+                /* a new column holds the map, a record's marker, or a door arch / fixture cell drawn into it */
+                int drawn = 0;
+                for (int k = 0; k < g->nfix; k++) if ((g->fix[k].row & 0x3F) == r && v >= g->fix[k].cell && v < g->fix[k].cell + 3) drawn = 1;
+                if (v >= 0x49 && v <= 0x68) drawn = 1;
+                if (!drawn) fresh = 0;
+            }
+        }
+    ck(mid, "relayout: the 36 columns the ring had are its middle, as they were (ring and bg)");
+    ck(fresh, "relayout: the new columns hold the map (plus markers, arches, fixtures)");
+    ck(relay_markers_ok(g), "relayout: every live record in the new ring has its marker");
+    int out = relay_live_outside(g, 17);
+    ck(out > 0, "relayout: %d enemies live outside the original ring at once", out);
+    int sh_ok = 1;
+    for (int i = 0; i < nsh; i++) {
+        int mc = g->shots[i].col ? (g->scroll_col + g->shots[i].col) % g->map->width : -1;
+        if (mc != shot_mc[i]) sh_ok = 0;
+    }
+    ck(sh_ok, "relayout: the %d shot slots keep their map columns", nsh);
+
+    /* E 17 -> 0: the original ring back */
+    g->wide_req = 0;
+    synced = game_wide_sync(g);
+    ck(synced == 1 && g->wide == 0, "relayout: back to E 0");
+    ck(!memcmp(g->ring, ring0, RING_SIZE_ORIG) && !memcmp(g->bg_ring, bg0, RING_SIZE_ORIG) && g->scroll_col == sc0 && g->hero_scr_col == hsc0,
+       "relayout: 0 -> 17 -> 0 gives the original ring, bg, camera back byte for byte");
+    ck(relay_live_outside(g, 17) == 0 && relay_markers_ok(g), "relayout: at E 0 nothing outside the original ring is live");
+
+    /* the state path: an E 0 state loaded into a run that asks for E 17, then synced, twice: deterministic and live */
+    unsigned fp[2] = {0, 0}; int live[2] = {0, 0}, moved[2] = {0, 0};
+    for (int k = 0; k < 2; k++) {
+        g->wide_req = WIDE_E_MAX;
+        SavestateMeta meta;
+        if (savestate_load(&ss, path, &meta)) { ck(0, "relayout: the E 0 state loads"); break; }
+        ck(g->wide == 0, "relayout: the state keeps its E 0 on load");
+        game_wide_sync(g);
+        uint16_t c0[MAX_OBJS]; uint8_t r0[MAX_OBJS];
+        for (int i = 0; i < g->nobj; i++) { c0[i] = g->obj[i].col; r0[i] = g->obj[i].row; }
+        int minlive = 1 << 30;
+        for (int f = 0; f < 60; f++) {
+            g->dirs = 0; game_step(g); g->hp = 9999;
+            int n = relay_live_outside(g, 17); if (n < minlive) minlive = n;
+        }
+        for (int i = 0; i < g->nobj; i++) {
+            const MapObj *o = &g->obj[i];
+            if (o->rcol == 0xFF || (o->col >> 8) == 0xFF) continue;
+            int d = ((int)o->col - game_hero_map_col(g)) % g->map->width; if (d < 0) d += g->map->width; if (d > g->map->width / 2) d -= g->map->width;
+            if ((d < -17 || d > 17) && (o->col != c0[i] || o->row != r0[i])) moved[k]++;
+        }
+        live[k] = minlive;
+        fp[k] = wide_fingerprint(g);
+    }
+    ck(live[0] > 0 && moved[0] > 0, "relayout: after loading the E 0 state, %d enemies stay live outside the original ring for 60 frames, %d of them moved", live[0], moved[0]);
+    ck(fp[0] == fp[1] && live[0] == live[1], "relayout: load + relayout + 60 frames is deterministic");
+
+    /* E 17 -> 0 from a fresh E 17 entry, and the game runs on */
+    g->wide_req = WIDE_E_MAX;
+    if (!shell_enter_cavern(&ss, 2, 171, 55, 0, 0)) { ck(0, "relayout: re-entering MP20"); shell_free(&ss); return; }
+    g->wide_req = 0;
+    synced = g->walk_in ? game_wide_sync(g) : -1;
+    ck(synced == 0 && g->wide == WIDE_E_MAX, "relayout: not during the walk-in");
+    g->wide_req = WIDE_E_MAX;
+    for (int f = 0; f < 50; f++) { g->dirs = f < 40 ? 0 : DIR_RIGHT; game_step(g); g->hp = 9999; }
+    static uint8_t ring17[RING_CAP];
+    memcpy(ring17, g->ring, (size_t)70 * RING_H);
+    g->wide_req = 0;
+    synced = game_wide_sync(g);
+    ck(synced == 1 && g->wide == 0, "relayout: an E 17 cavern re-laid out for E 0");
+    int same = 1;
+    for (int r = 0; r < RING_H; r++) if (memcmp(g->ring + r * 36, ring17 + r * 70 + WIDE_E_MAX, 36)) same = 0;
+    ck(same && relay_markers_ok(g) && relay_live_outside(g, 17) == 0, "relayout: E 17 -> 0 keeps the middle 36 columns, the rest sleeps");
+    for (int f = 0; f < 40; f++) { g->dirs = (f & 8) ? DIR_LEFT : DIR_RIGHT; game_step(g); g->hp = 9999; }
+    ck(relay_markers_ok(g), "relayout: 40 frames on, the E 0 ring is consistent");
+    shell_free(&ss);
+}
+
 /* #42 step 2b: F7 "Restore Game", the dialog and the commit, in-process.  The
  * flow the original runs: [11E] "Sure?(Y/N)" -> town.bin 7695's name box and
  * *.usr list -> 7592 reloads NAME.USR and re-enters the town the page names at
@@ -934,6 +1069,7 @@ int main(int argc, char **argv)
     cavern_progression(dir, verbose);
     state_roundtrip_unit(dir);
     state_wide_unit(dir);
+    state_wide_relayout(dir);
     statekeys_unit();
     restore_unit(dir);
     speed_unit(dir);

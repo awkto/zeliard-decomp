@@ -168,8 +168,10 @@ static int state_io(Shell *s, Wr *w, Rd *r, SavestateMeta *meta, unsigned ver)
      * (E = 0); version 2 carries E and its RING_W_OF(E)-stride rings (#126).
      * The loaded state keeps the E it was saved with, whatever this run asks
      * for: every field below (scroll_col, hero_scr_col, the records' ring
-     * columns, the shots) is in that geometry.  The next map entry derives E
-     * from the request again (game_place). ---- */
+     * columns, the shots) is in that geometry.  An interactive run then re-lays
+     * the cavern out for the E it asks for at the same frame boundary
+     * (main.c state_frame_done -> game_wide_sync); the next map entry derives E
+     * from the request in any case (game_place). ---- */
     {
         uint8_t e = 0;
         if (ver == SAVESTATE_VERSION_WIDE) {
