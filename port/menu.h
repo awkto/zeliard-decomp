@@ -35,6 +35,7 @@ enum {                                  /* what a row is bound to (the host's sw
     MI_MUSIC, MI_SFX, MI_AUDIO_DEV,
     MI_SPEED,
     MI_TOUCH_MODE, MI_TOUCH_SIZE, MI_TOUCH_OPACITY,
+    MI_TOUCH_HAPTICS, MI_ORIENTATION,   /* mobile (#139 step 2): vibrate on press; portrait / landscape */
     MI_KEYS,                            /* MK_INFOLIST: the key reference (host rows) */
     MI_TEXT,                            /* MK_INFO: a fixed line of text */
     MI_COUNT

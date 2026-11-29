@@ -21,7 +21,7 @@ CORE = sar.o gfx.o map.o physics.o render.o png.o enemy.o ai.o combat.o shots.o 
 # SDL-only objects: the display filters (#53) and the key/controller remapping
 # (#42 step 2).  The engine test binaries must stay SDL-free, so these are not
 # in CORE.
-SDL_ONLY = present.o touch.o menu_sdl.o
+SDL_ONLY = present.o touch.o menu_sdl.o platform.o
 ifneq ($(strip $(SDL_LIBS)),)
   CFLAGS += -DHAVE_SDL $(SDL_CFLAGS)
   LIBS   += $(SDL_LIBS)
@@ -160,7 +160,7 @@ test_present: test_present.o present.o
 
 # the touch overlay (#54): the layout/hit-test half is pure C and is tested
 # without a window; the SDL half renders into a software renderer for the shot.
-test_touch: test_touch.o touch.o statekeys.o png.o present.o
+test_touch: test_touch.o touch.o statekeys.o png.o present.o menufont.o
 	$(CC) -o $@ $^ $(LIBS)
 
 # every object depends on every header: a hand-kept list went stale (video_gd.h was

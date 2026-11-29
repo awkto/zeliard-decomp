@@ -54,6 +54,7 @@ static const MenuItem p_display[] = {
     { MK_CHOICE, MI_SMOOTH,     0, "Smooth scrolling", 0, 0, 3, 1, 0, "T", NULL },
     { MK_CHOICE, MI_ASPECT,     0, "Aspect",           0, 0, 1, 1, 0, NULL, NULL },
     { MK_TOGGLE, MI_FULLSCREEN, 0, "Fullscreen",       0, 0, 1, 1, D, "F11", NULL },
+    { MK_CHOICE, MI_ORIENTATION, 0, "Orientation",     0, 0, 1, 1, M, NULL, NULL },
     { MK_CHOICE, MI_VIDEO,      0, "Video driver",     0, 0, 5, 1, 0, NULL, NULL },
     { MK_BACK,   MI_NONE,       0, "Back",             0, 0, 0, 0, 0, "Esc", NULL },
 };
@@ -69,14 +70,16 @@ static const MenuItem p_game[] = {
     { MK_INFO,   MI_TEXT,  0, "Auto-fire",     0, 0, 0, 0, D, NULL, "hold S" },
     { MK_INFO,   MI_TEXT,  0, "Held thrust",   0, 0, 0, 0, D, NULL, "Down + S" },
     { MK_INFO,   MI_TEXT,  0, "Fast-forward",  0, 0, 0, 0, D, NULL, "hold Shift" },
-    { MK_INFO,   MI_TEXT,  0, "Combo attack",  0, 0, 0, 0, M, NULL, "COMBO button" },
-    { MK_INFO,   MI_TEXT,  0, "Fast-forward",  0, 0, 0, 0, M, NULL, "hold TURBO" },
+    { MK_INFO,   MI_TEXT,  0, "Combo attack",  0, 0, 0, 0, M, NULL, "gold button" },
+    { MK_INFO,   MI_TEXT,  0, "Auto-fire",     0, 0, 0, 0, M, NULL, "hold SWORD" },
+    { MK_INFO,   MI_TEXT,  0, "Fast-forward",  0, 0, 0, 0, M, NULL, "hold FF" },
     { MK_BACK,   MI_NONE,  0, "Back",          0, 0, 0, 0, 0, "Esc", NULL },
 };
 static const MenuItem p_controls[] = {
     { MK_CHOICE,   MI_TOUCH_MODE,    0, "Touch controls",     0, 0,  2,  1, M, NULL, NULL },
     { MK_SLIDER,   MI_TOUCH_SIZE,    0, "Size",               0, 50, 200, 10, M, NULL, NULL },
     { MK_SLIDER,   MI_TOUCH_OPACITY, 0, "Opacity",            0, 10, 100, 10, M, NULL, NULL },
+    { MK_TOGGLE,   MI_TOUCH_HAPTICS, 0, "Vibrate on press",   0, 0,  1,  1, M, NULL, NULL },
     { MK_INFOLIST, MI_KEYS,          0, "",                   0, 0,  0,  0, D, NULL, NULL },
     { MK_BACK,     MI_NONE,          0, "Back",               0, 0,  0,  0, 0, "Esc", NULL },
 };

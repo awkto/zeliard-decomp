@@ -22,67 +22,130 @@ static void set_circle(TouchLayout *L, int id, int cx, int cy, int r, const char
 
 enum { M_OVERLAY, M_BELOW, M_PILLARS };
 
-/* stick bottom-left; sword, magic and the combo above it bottom-right */
-static void bottom_clusters(TouchLayout *L, int w, int h, int u)
+/* the strip (Z 1..9 Y N) and the pills, in their left-to-right order */
+static const char *const PILL_LABEL[TC_NPILLS] = { "", "ESC", "SAVE", "LOAD", "MAP", "SPD", "ENTER", "FF" };
+static void strip_label(int i, char lb[2])
 {
-    int m = u / 2;
-    int R = u * 8 / 5;
-    L->stick_r = R;
-    L->stick_cx = m + R;
-    L->stick_cy = h - m - R;
-    set_circle(L, TC_STICK, L->stick_cx, L->stick_cy, R, "");
-    int rs = u * 11 / 10, rm = u * 9 / 10, rc = u * 4 / 5, g = u * 3 / 10;
-    int sx = w - m - rs, sy = h - m - rs;
-    set_circle(L, TC_SWORD, sx, sy, rs, "SWORD");
-    set_circle(L, TC_MAGIC, sx - rs - rm - g, h - m - rm, rm, "MAGIC");
-    set_circle(L, TC_COMBO, sx, sy - rs - rc - g, rc, "COMBO");
+    lb[0] = i == 0 ? 'Z' : i <= 9 ? (char)('0' + i) : i == 10 ? 'Y' : 'N';
+    lb[1] = 0;
+}
+static int strip_id(int i) { return i == 0 ? TC_ZOOM : TC_KEY0 + i - 1; }
+
+/* The action cluster, as the shipped apps: SWORD and MAGIC side by side at the
+ * bottom, the gold combo above between them, JUMP above to its left (the rows
+ * are staggered by half a button).  (rx, by) = its right edge and bottom. */
+static void action_cluster(TouchLayout *L, int rx, int by, int r)
+{
+    int magic_cx = rx - r, lower_cy = by - r;
+    int sword_cx = magic_cx - r * 22 / 10, upper_cy = lower_cy - r * 22 / 10;
+    set_circle(L, TC_MAGIC, magic_cx, lower_cy, r, "MAGIC");
+    set_circle(L, TC_SWORD, sword_cx, lower_cy, r, "SWORD");
+    set_circle(L, TC_COMBO, sword_cx + r * 11 / 10, upper_cy, r, "");
+    set_circle(L, TC_JUMP, sword_cx - r * 11 / 10, upper_cy, r, "JUMP");
+}
+#define CLUSTER_W(r) ((r) * 53 / 10)     /* JUMP's left edge to MAGIC's right edge */
+#define CLUSTER_H(r) ((r) * 42 / 10)
+
+static void stick_at(TouchLayout *L, int cx, int cy, int r)
+{
+    L->stick_r = r; L->stick_cx = cx; L->stick_cy = cy;
+    set_circle(L, TC_STICK, cx, cy, r, "");
 }
 
-/* the two rows 1..9 Y N and Esc/Items/Save/Load, centred in [xlo, xhi) from y0 */
-static void key_rows(TouchLayout *L, int xlo, int xhi, int u, int y0)
+static void labels(TouchLayout *L)
 {
-    int m = u / 2, aw = xhi - xlo;
-    int cell = u * 19 / 20;
-    int maxcell = (aw - 2 * m) * 100 / (TC_NKEYS * 100 + (TC_NKEYS - 1) * 12);
-    if (cell > maxcell) cell = maxcell;
-    if (cell < 4) cell = 4;
-    int gap = cell * 12 / 100;
-    int rowW = TC_NKEYS * cell + (TC_NKEYS - 1) * gap;
-    int x0 = xlo + (aw - rowW) / 2;
-    for (int i = 0; i < TC_NKEYS; i++) {
-        char lb[2] = { i < 9 ? (char)('1' + i) : i == 9 ? 'Y' : 'N', 0 };
-        set_ctl(L, TC_KEY0 + i, TSH_RECT, x0 + i * (cell + gap), y0, cell, cell, lb);
-    }
-    int bw = u * 3 / 2, bh = u * 4 / 5, bg = u / 5;
-    int mw = 5 * bw + 4 * bg;
-    if (mw > aw - 2 * m) { bw = (aw - 2 * m - 4 * bg) / 5; mw = 5 * bw + 4 * bg; }
-    int mx = xlo + (aw - mw) / 2, my = y0 + cell + gap + bg;
-    static const char *const lab[5] = { "ESC", "ITEMS", "SAVE", "LOAD", "TURBO" };
-    static const int ids[5] = { TC_ESC, TC_ITEMS, TC_QSAVE, TC_QLOAD, TC_TURBO };
-    for (int i = 0; i < 5; i++)
-        set_ctl(L, ids[i], TSH_RECT, mx + i * (bw + bg), my, bw, bh, lab[i]);
+    for (int i = 0; i < TC_NSTRIP; i++) { char lb[2]; strip_label(i, lb); strncpy(L->c[strip_id(i)].label, lb, sizeof L->c[0].label); }
+    for (int i = 0; i < TC_NPILLS; i++) strncpy(L->c[TC_PILL0 + i].label, PILL_LABEL[i], sizeof L->c[0].label);
+    L->c[TC_GEAR].icon = TI_GEAR;
+    L->c[TC_TURBO].icon = TI_FF;
+    L->c[TC_COMBO].icon = TI_UPDOWN;
+    strncpy(L->c[TC_COMBO].sub, "SWORD", sizeof L->c[0].sub);
 }
 
-/* pillarbox mode: the digits as a 3-wide grid in the left column, the four menu
- * keys as a 2x2 grid in the right one, both from the top */
-static void key_columns(TouchLayout *L, int w, int u)
+/* Portrait, the panel below the picture (TouchOverlayView.kt's arrangement and
+ * proportions): the strip across the top of the panel, the pills at the very
+ * bottom, stick and actions in the middle.  Sizes are fractions of the width:
+ * stick r = 0.17w, actions r = 0.09w at 100%. */
+static void build_below(TouchLayout *L, int w, int h, int size_pct)
+{
+    int top = L->cy + L->ch;
+    int pad = w * 25 / 1000, gap = w * 12 / 1000, nudge = w * 30 / 1000;
+    if (pad < 2) pad = 2;
+    L->panel = 1; L->panel_y = top;
+    /* the strip */
+    int nw = (w - 2 * pad - gap * (TC_NSTRIP - 1)) / TC_NSTRIP;
+    int nh = nw * 115 / 100, maxh = h * 45 / 1000;
+    if (nh > maxh) nh = maxh;
+    int ny = top + pad;
+    for (int i = 0; i < TC_NSTRIP; i++) set_ctl(L, strip_id(i), TSH_RECT, pad + i * (nw + gap), ny, nw, nh, "");
+    /* the pills: compact, spread across the width, clear of the gesture bar */
+    int mw = (w - 2 * pad - gap * (TC_NPILLS - 1)) / TC_NPILLS;
+    if (mw > w * 12 / 100) mw = w * 12 / 100;
+    int mh = mw * 55 / 100;
+    if (mh > maxh) mh = maxh;
+    int my = h - pad - w * 25 / 1000 - mh;
+    int step = (w - 2 * pad - mw) / (TC_NPILLS - 1);
+    for (int i = 0; i < TC_NPILLS; i++) set_ctl(L, TC_PILL0 + i, TSH_RECT, pad + i * step, my, mw, mh, "");
+    /* stick and actions between them */
+    int row_top = ny + nh + 2 * gap, row_bot = my - 2 * gap, region = row_bot - row_top;
+    int sr = w * 17 / 100 * size_pct / 100, ar = w * 9 / 100 * size_pct / 100;
+    if (sr > region * 30 / 100) sr = region * 30 / 100;
+    if (ar > region * 22 / 100) ar = region * 22 / 100;
+    /* the two must not meet across the middle (the stick's wider grab zone may
+     * reach under a button: touch_hit gives the button the touch) */
+    int room = w - 2 * pad - 2 * nudge;
+    while (sr > 8 && ar > 8 && 2 * sr + 2 * gap + CLUSTER_W(ar) > room) { sr = sr * 95 / 100; ar = ar * 95 / 100; }
+    int block = 2 * sr > CLUSTER_H(ar) ? 2 * sr : CLUSTER_H(ar);
+    int mid = (row_top + row_bot) / 2;
+    if (mid < row_top + block / 2) mid = row_top + block / 2;
+    mid -= nudge;
+    if (mid - block / 2 < row_top) mid = row_top + block / 2;
+    stick_at(L, pad + nudge + sr, mid, sr);
+    action_cluster(L, w - pad - nudge, mid + block / 2, ar);
+    L->unit = ar;
+}
+
+/* Landscape beside the picture: the strip as a 4 x 3 grid at the top of the
+ * left column and the stick under it; the pills as a 2 x 4 grid at the top of
+ * the right column and the actions under them. */
+static void build_pillars(TouchLayout *L, int w, int h, int u)
 {
     int m = u / 2, pl = L->cx, pr = w - L->cx - L->cw;
-    int cell = u * 19 / 20, mc = (pl - 2 * m) * 100 / 324;     /* 3 cells + 2 gaps of 12% */
+    int cell = u * 95 / 100, mc = (pl - 2 * m) * 100 / 436;     /* 4 cells + 3 gaps of 12% */
     if (cell > mc) cell = mc;
     if (cell < 4) cell = 4;
-    int gap = cell * 12 / 100, x0 = (pl - (3 * cell + 2 * gap)) / 2;
-    for (int i = 0; i < TC_NKEYS; i++) {
-        char lb[2] = { i < 9 ? (char)('1' + i) : i == 9 ? 'Y' : 'N', 0 };
-        set_ctl(L, TC_KEY0 + i, TSH_RECT, x0 + (i % 3) * (cell + gap), m + (i / 3) * (cell + gap), cell, cell, lb);
-    }
+    int g = cell * 12 / 100, x0 = (pl - (4 * cell + 3 * g)) / 2;
+    for (int i = 0; i < TC_NSTRIP; i++)
+        set_ctl(L, strip_id(i), TSH_RECT, x0 + (i % 4) * (cell + g), m + (i / 4) * (cell + g), cell, cell, "");
     int bw = u * 3 / 2, bh = u * 4 / 5, bg = u / 5;
     if (2 * bw + bg > pr - 2 * m) bw = (pr - 2 * m - bg) / 2;
     int mx = L->cx + L->cw + (pr - (2 * bw + bg)) / 2;
-    static const char *const lab[5] = { "ESC", "ITEMS", "SAVE", "LOAD", "TURBO" };
-    static const int ids[5] = { TC_ESC, TC_ITEMS, TC_QSAVE, TC_QLOAD, TC_TURBO };
-    for (int i = 0; i < 5; i++)
-        set_ctl(L, ids[i], TSH_RECT, mx + (i % 2) * (bw + bg), m + (i / 2) * (bh + bg), bw, bh, lab[i]);
+    for (int i = 0; i < TC_NPILLS; i++)
+        set_ctl(L, TC_PILL0 + i, TSH_RECT, mx + (i % 2) * (bw + bg), m + (i / 2) * (bh + bg), bw, bh, "");
+    int sr = u * 8 / 5;
+    stick_at(L, (pl - 2 * sr) / 2 + sr, h - m - sr, sr);
+    int ar = u * 8 / 10;
+    action_cluster(L, L->cx + L->cw + (pr + CLUSTER_W(ar)) / 2, h - m, ar);
+}
+
+/* Over the picture (no free space): stick bottom-left, actions bottom-right,
+ * the strip along the top and the pills under it. */
+static void build_overlay(TouchLayout *L, int w, int h, int u)
+{
+    int m = u / 2;
+    stick_at(L, m + u * 8 / 5, h - m - u * 8 / 5, u * 8 / 5);
+    action_cluster(L, w - m, h - m, u * 9 / 10);
+    int aw = w - 2 * m;
+    int cell = u * 95 / 100, maxcell = aw * 100 / (TC_NSTRIP * 100 + (TC_NSTRIP - 1) * 12);
+    if (cell > maxcell) cell = maxcell;
+    if (cell < 4) cell = 4;
+    int g = cell * 12 / 100, sw = TC_NSTRIP * cell + (TC_NSTRIP - 1) * g;
+    for (int i = 0; i < TC_NSTRIP; i++) set_ctl(L, strip_id(i), TSH_RECT, (w - sw) / 2 + i * (cell + g), u / 4, cell, cell, "");
+    int bw = u * 3 / 2, bh = u * 4 / 5, bg = u / 5;
+    int pw = TC_NPILLS * bw + (TC_NPILLS - 1) * bg;
+    if (pw > aw) { bw = (aw - (TC_NPILLS - 1) * bg) / TC_NPILLS; pw = TC_NPILLS * bw + (TC_NPILLS - 1) * bg; }
+    int py = L->c[TC_ZOOM].y + L->c[TC_ZOOM].h + bg;
+    for (int i = 0; i < TC_NPILLS; i++) set_ctl(L, TC_PILL0 + i, TSH_RECT, (w - pw) / 2 + i * (bw + bg), py, bw, bh, "");
 }
 
 static int meets(const TouchCtl *c, int x, int y, int w, int h)
@@ -103,13 +166,10 @@ static int layout_ok(const TouchLayout *L)
     return 1;
 }
 
-static void build(TouchLayout *L, int w, int h, int u, int mode)
+static void reset(TouchLayout *L)
 {
-    L->unit = u;
-    L->overlay = mode == M_OVERLAY;
-    bottom_clusters(L, w, h, u);
-    if (mode == M_PILLARS) key_columns(L, w, u);
-    else key_rows(L, 0, w, u, mode == M_BELOW ? L->cy + L->ch + u / 4 : u / 4);
+    for (int i = 0; i < TC_COUNT; i++) memset(&L->c[i], 0, sizeof L->c[i]);
+    L->overlay = L->panel = 0; L->panel_y = 0;
 }
 
 void touch_layout_in(TouchLayout *L, int w, int h, int size_pct, int cx, int cy, int cw, int ch)
@@ -127,24 +187,28 @@ void touch_layout_in(TouchLayout *L, int w, int h, int size_pct, int cx, int cy,
     int done = 0;
     if (L->cw > 0 && L->ch > 0) {
         if (L->portrait) {
-            build(L, w, h, u, M_BELOW);
+            build_below(L, w, h, size_pct);
             done = layout_ok(L);
         } else {
-            /* pillar columns: the bottom clusters need ~5.3 units each side; shrink
-             * the unit to fit, but not below 70% of what was asked */
+            /* pillar columns: the action cluster needs ~5.3 units; shrink the
+             * unit to fit, but not below 70% of what was asked */
             int pw = L->cx < w - L->cx - L->cw ? L->cx : w - L->cx - L->cw;
             int ue = pw * 100 / 530;
             if (ue > u) ue = u;
             if (ue >= 8 && ue * 10 >= u * 7) {
-                build(L, w, h, ue, M_PILLARS);
+                L->unit = ue;
+                build_pillars(L, w, h, ue);
                 done = layout_ok(L);
             }
         }
     }
     if (!done) {
-        build(L, w, h, u, M_OVERLAY);
+        reset(L);
+        L->unit = u;
+        build_overlay(L, w, h, u);
         L->overlay = 1;
     }
+    labels(L);
     for (int i = 0; i < TC_COUNT; i++)
         L->c[i].over = meets(&L->c[i], L->cx, L->cy, L->cw, L->ch);
 }
@@ -164,9 +228,9 @@ int touch_to_frame(const TouchLayout *L, int x, int y, int fw, int fh, int *fx, 
 
 int touch_hit(const TouchLayout *L, int x, int y)
 {
-    /* the stick's zone is generous: 1.4x its ring */
-    long dx = x - L->stick_cx, dy = y - L->stick_cy, zr = L->stick_r * 7 / 5;
-    if (dx * dx + dy * dy <= zr * zr) return TC_STICK;
+    /* the stick's zone is generous, 1.4x its ring, but a control it reaches over wins */
+    long dx = x - L->stick_cx, dy = y - L->stick_cy, zr = L->stick_r * 7 / 5, sr = L->stick_r;
+    if (dx * dx + dy * dy <= sr * sr) return TC_STICK;
     for (int i = TC_SWORD; i < TC_COUNT; i++) {
         const TouchCtl *c = &L->c[i];
         if (c->shape == TSH_CIRCLE) {
@@ -175,6 +239,7 @@ int touch_hit(const TouchLayout *L, int x, int y)
             if (ex * ex + ey * ey <= r * r) return i;
         } else if (x >= c->x && x < c->x + c->w && y >= c->y && y < c->y + c->h) return i;
     }
+    if (dx * dx + dy * dy <= zr * zr) return TC_STICK;
     return TC_NONE;
 }
 
@@ -215,10 +280,12 @@ static void relabel(Touch *t)
 {
     if (!t->dialog) return;
     static const struct { int id; const char *s; } d[] = {
-        { TC_ESC, "CANCEL" }, { TC_ITEMS, "OK" }, { TC_SWORD, "PICK" }, { TC_MAGIC, "DEL" }, { TC_COMBO, "" } };
+        { TC_ESC, "CANCEL" }, { TC_ITEMS, "OK" }, { TC_SWORD, "PICK" }, { TC_MAGIC, "DEL" }, { TC_COMBO, "" }, { TC_JUMP, "" } };
     for (unsigned i = 0; i < sizeof d / sizeof d[0]; i++) {
         strncpy(t->L.c[d[i].id].label, d[i].s, sizeof t->L.c[0].label - 1);
     }
+    t->L.c[TC_COMBO].icon = TI_NONE;
+    t->L.c[TC_COMBO].sub[0] = 0;
 }
 
 void touch_resize(Touch *t, int w, int h)
@@ -245,6 +312,8 @@ void touch_set_dialog(Touch *t, int on)
     touch_layout_in(&t->L, L->win_w, L->win_h, t->size, L->cx, L->cy, L->cw, L->ch);   /* restores the labels */
     relabel(t);
 }
+
+void touch_set_zoom_lit(Touch *t, int on) { t->zoom_lit = on != 0; }
 
 int touch_visible(const Touch *t) { return t->visible && t->mode != TOUCH_OFF; }
 
@@ -294,8 +363,13 @@ void touch_finger_down(Touch *t, long long id, int x, int y)
     }
     f->active = 1; f->id = id; f->x = x; f->y = y;
     f->ctl = touch_hit(&t->L, x, y);
+    if (f->ctl != TC_NONE) t->presses++;
     switch (f->ctl) {
     case TC_ESC:   push(t, TEV_ESC, 0); break;
+    case TC_GEAR:  push(t, TEV_MENU, 0); break;
+    case TC_MAP:   push(t, TEV_MAP, 0); break;
+    case TC_SPEED: push(t, TEV_SPEED, 0); break;
+    case TC_ZOOM:  push(t, TEV_ZOOM, 0); break;
     case TC_ITEMS: push(t, TEV_ITEMS, 0); break;
     case TC_QSAVE: push(t, TEV_QSAVE, 0); break;
     case TC_QLOAD: push(t, TEV_QLOAD, 0); break;
@@ -349,6 +423,7 @@ uint8_t touch_dirs(const Touch *t)
     const TouchFinger *s = stick_finger(t);
     if (s) d |= (uint8_t)touch_stick_dirs(s->x - t->L.stick_cx, s->y - t->L.stick_cy, t->L.stick_r);
     if (touch_ctl_down(t, TC_COMBO)) d |= DIR_UP | DIR_DOWN;
+    if (touch_ctl_down(t, TC_JUMP)) d |= DIR_UP;
     return d;
 }
 
@@ -363,6 +438,7 @@ uint8_t touch_buttons(const Touch *t)
     return b;
 }
 
+int touch_sword_held(const Touch *t) { return touch_visible(t) && touch_ctl_down(t, TC_SWORD); }
 int touch_turbo_held(const Touch *t) { return touch_visible(t) && touch_ctl_down(t, TC_TURBO); }
 int touch_menu_held(const Touch *t) { return touch_visible(t) && touch_ctl_down(t, TC_ITEMS); }
 
@@ -383,6 +459,8 @@ void touch_knob(const Touch *t, int *x, int *y)
     *x = kx; *y = ky;
 }
 
+void touch_invalidate(Touch *t) { t->cache_sig[15] = -1; }   /* signature()'s last slot is always 0 */
+
 int touch_next_event(Touch *t, TouchEvent *e)
 {
     if (t->nev == 0) return 0;
@@ -393,7 +471,6 @@ int touch_next_event(Touch *t, TouchEvent *e)
 }
 
 #ifdef HAVE_SDL
-#include "statekeys.h"
 /* ---------------------------------------------------------------- SDL side */
 int touch_handle_sdl(Touch *t, const SDL_Event *e, int out_w, int out_h)
 {
@@ -412,41 +489,178 @@ int touch_handle_sdl(Touch *t, const SDL_Event *e, int out_w, int out_h)
     }
 }
 
+/* ---------------------------------------------------------------- drawing */
+#include "menufont.h"
+typedef struct { Uint8 r, g, b; } Rgb;
+/* the shipped apps' palette (zeliard-wasm css/app.css, TouchOverlayView.kt) */
+static const Rgb PANEL = { 0x08, 0x10, 0x20 }, BTN = { 0x18, 0x30, 0x4f }, EDGE = { 0x2a, 0x3f, 0x63 },
+                 WELL = { 0x0a, 0x14, 0x26 }, GOLD = { 0xe8, 0xb8, 0x4b }, CRIMSON = { 0xd6, 0x45, 0x3f },
+                 TEAL = { 0x54, 0xc8, 0xe0 }, GREEN = { 0x6e, 0xe0, 0xa0 }, GREEN_BG = { 0x14, 0x3a, 0x2f },
+                 GREEN_INK = { 0x06, 0x20, 0x0f }, TEXT = { 0xe9, 0xee, 0xf7 }, INK = { 0x14, 0x11, 0x0a },
+                 WHITE = { 0xff, 0xff, 0xff };
+
+static void col(SDL_Renderer *r, Rgb c) { SDL_SetRenderDrawColor(r, c.r, c.g, c.b, 255); }
+static Rgb dark(Rgb c) { Rgb d = { (Uint8)(c.r * 6 / 10), (Uint8)(c.g * 6 / 10), (Uint8)(c.b * 6 / 10) }; return d; }
+
 static void fill_rect(SDL_Renderer *r, int x, int y, int w, int h)
 {
+    if (w <= 0 || h <= 0) return;
     SDL_Rect q = { x, y, w, h };
     SDL_RenderFillRect(r, &q);
 }
 
-/* a disc, or a ring when `inner` > 0, as one-pixel-tall spans */
-static void ring(SDL_Renderer *r, int cx, int cy, int rad, int inner)
+static void disc(SDL_Renderer *r, int cx, int cy, int rad)
 {
     for (int dy = -rad; dy <= rad; dy++) {
         int ox = 0;
         while ((ox + 1) * (ox + 1) + dy * dy <= rad * rad) ox++;
-        if (dy * dy > rad * rad) continue;
-        int ix = -1;
-        if (inner > 0 && dy * dy < inner * inner) { ix = 0; while ((ix + 1) * (ix + 1) + dy * dy <= inner * inner) ix++; }
-        if (ix < 0) fill_rect(r, cx - ox, cy + dy, 2 * ox + 1, 1);
-        else {
-            fill_rect(r, cx - ox, cy + dy, ox - ix, 1);
-            fill_rect(r, cx + ix + 1, cy + dy, ox - ix, 1);
+        fill_rect(r, cx - ox, cy + dy, 2 * ox + 1, 1);
+    }
+}
+/* a filled rectangle with corners of radius rad */
+static void rrect(SDL_Renderer *r, int x, int y, int w, int h, int rad)
+{
+    if (rad * 2 > h) rad = h / 2;
+    if (rad * 2 > w) rad = w / 2;
+    for (int dy = 0; dy < h; dy++) {
+        int inset = 0, ry = dy < rad ? rad - dy : dy >= h - rad ? dy - (h - rad - 1) : 0;
+        if (ry > 0) { int ox = 0; while ((ox + 1) * (ox + 1) + ry * ry <= rad * rad) ox++; inset = rad - ox; }
+        fill_rect(r, x + inset, y + dy, w - 2 * inset, 1);
+    }
+}
+/* a filled triangle pointing right (dir 1), left (-1), up (2) or down (-2), centred on (cx, cy), half-height hh */
+static void tri(SDL_Renderer *r, int cx, int cy, int hh, int dir)
+{
+    for (int i = -hh; i <= hh; i++) {
+        int len = hh - (i < 0 ? -i : i);
+        if (dir == 1 || dir == -1) fill_rect(r, dir == 1 ? cx - hh / 2 : cx + hh / 2 - len, cy + i, len + 1, 1);
+        else fill_rect(r, cx + i, dir == 2 ? cy + hh / 2 - len : cy - hh / 2, 1, len + 1);
+    }
+}
+
+/* text in the menu font, centred on (cx, cy), at the biggest integer scale that fits */
+static void text(SDL_Renderer *r, const char *s, int cx, int cy, int maxw, int maxh)
+{
+    if (!s || !*s) return;
+    int sc = 1;
+    while (menufont_text_width(s, sc + 1) <= maxw && MENUFONT_H * (sc + 1) <= maxh) sc++;
+    int x = cx - menufont_text_width(s, sc) / 2, y = cy - (MENUFONT_ASCENT - 1) * sc / 2 - sc;
+    SDL_Rect q[MENUFONT_W * MENUFONT_H];
+    for (const char *p = s; *p; p++, x += MENUFONT_W * sc) {
+        const uint8_t *gl = menufont_glyph(*p);
+        int n = 0;
+        for (int row = 0; row < MENUFONT_H; row++)
+            for (int c = 0; c < MENUFONT_W; c++)
+                if (gl[row] & (0x80 >> c)) { SDL_Rect e = { x + c * sc, y + row * sc, sc, sc }; q[n++] = e; }
+        if (n) SDL_RenderFillRects(r, q, n);
+    }
+}
+
+static void gear(SDL_Renderer *r, int cx, int cy, int rad, Rgb fg, Rgb bg)
+{
+    col(r, fg);
+    int tw = rad * 2 / 5 > 2 ? rad * 2 / 5 : 2;
+    /* eight teeth: four square, four on the diagonals as small discs */
+    fill_rect(r, cx - tw / 2, cy - rad, tw, 2 * rad);
+    fill_rect(r, cx - rad, cy - tw / 2, 2 * rad, tw);
+    int d = rad * 7 / 10;
+    disc(r, cx - d, cy - d, tw * 6 / 10); disc(r, cx + d, cy - d, tw * 6 / 10);
+    disc(r, cx - d, cy + d, tw * 6 / 10); disc(r, cx + d, cy + d, tw * 6 / 10);
+    disc(r, cx, cy, rad * 3 / 4);
+    col(r, bg);
+    disc(r, cx, cy, rad * 3 / 10);
+}
+
+static void ctl_colours(const Touch *t, int id, Rgb *fill, Rgb *ink)
+{
+    *fill = BTN; *ink = TEXT;
+    switch (id) {
+    case TC_SWORD: *fill = CRIMSON; *ink = WHITE; break;
+    case TC_MAGIC: *fill = TEAL; *ink = INK; break;
+    case TC_COMBO: *fill = GOLD; *ink = INK; break;
+    case TC_JUMP:  *fill = GREEN; *ink = GREEN_INK; break;
+    case TC_QSAVE: case TC_QLOAD: *fill = GREEN_BG; *ink = GREEN; break;
+    case TC_ZOOM:  if (t->zoom_lit) { *fill = GREEN; *ink = GREEN_INK; } else { *fill = GREEN_BG; *ink = GREEN; } break;
+    case TC_MAP:   *ink = TEAL; break;
+    case TC_SPEED: case TC_TURBO: *ink = GOLD; break;
+    default:
+        if (id == TC_KEY0 + 9 || id == TC_KEY0 + 10) *ink = GOLD;   /* Y, N */
+        break;
+    }
+}
+
+static void draw_controls(Touch *t, SDL_Renderer *ren, int ox, int oy)
+{
+    const TouchLayout *L = &t->L;
+    int bw = L->win_w / 400 > 2 ? L->win_w / 400 : 2;      /* the border */
+    if (L->unit / 30 > bw) bw = L->unit / 30;
+    if (L->panel) { col(ren, PANEL); fill_rect(ren, 0, L->panel_y - oy, L->win_w, L->win_h - L->panel_y); }
+
+    /* the stick: a dark well with a border, a teal knob */
+    int scx = L->stick_cx - ox, scy = L->stick_cy - oy, sr = L->stick_r;
+    col(ren, EDGE); disc(ren, scx, scy, sr);
+    col(ren, WELL); disc(ren, scx, scy, sr - bw);
+    int kx, ky;
+    touch_knob(t, &kx, &ky);
+    /* the knob travels 0.72 of the ring, as on the shipped apps */
+    kx = L->stick_cx + (kx - L->stick_cx) * 72 / 100 - ox; ky = L->stick_cy + (ky - L->stick_cy) * 72 / 100 - oy;
+    Rgb knob = TEAL;
+    if (!touch_ctl_down(t, TC_STICK)) knob = (Rgb){ 0x4a, 0xb0, 0xc6 };
+    col(ren, EDGE); disc(ren, kx, ky, sr * 42 / 100 + bw);
+    col(ren, knob); disc(ren, kx, ky, sr * 42 / 100);
+
+    for (int i = TC_SWORD; i < TC_COUNT; i++) {
+        const TouchCtl *c = &L->c[i];
+        if (c->w <= 0) continue;
+        Rgb fill, ink;
+        ctl_colours(t, i, &fill, &ink);
+        if (touch_ctl_down(t, i)) fill = dark(fill);
+        int x = c->x - ox, y = c->y - oy, cx = x + c->w / 2, cy = y + c->h / 2;
+        if (c->shape == TSH_CIRCLE) {
+            int rad = c->w / 2;
+            col(ren, EDGE); disc(ren, cx, cy, rad);
+            col(ren, fill); disc(ren, cx, cy, rad - bw);
+        } else {
+            int rad = c->h * 3 / 10;
+            col(ren, EDGE); rrect(ren, x, y, c->w, c->h, rad);
+            col(ren, fill); rrect(ren, x + bw, y + bw, c->w - 2 * bw, c->h - 2 * bw, rad > bw ? rad - bw : 0);
+        }
+        int lw = c->shape == TSH_CIRCLE ? c->w * 72 / 100 : c->w * 80 / 100;
+        int lh = c->shape == TSH_CIRCLE ? c->h * 22 / 100 : c->h * 55 / 100;
+        col(ren, ink);
+        switch (c->icon) {
+        case TI_GEAR: gear(ren, cx, cy, c->h * 30 / 100, ink, fill); break;
+        case TI_FF: {
+            int hh = c->h * 16 / 100 > 2 ? c->h * 16 / 100 : 2;
+            text(ren, c->label, cx - hh * 2, cy, c->w / 2, lh);
+            col(ren, ink);
+            int fx = cx + menufont_text_width(c->label, 1) / 2 + hh;
+            tri(ren, fx, cy, hh, 1); tri(ren, fx + hh, cy, hh, 1);
+            break;
+        }
+        case TI_UPDOWN: {
+            int hh = c->h * 11 / 100;
+            tri(ren, cx, cy - c->h * 22 / 100, hh, 2);
+            fill_rect(ren, cx - hh / 5, cy - c->h * 22 / 100, hh * 2 / 5 + 1, c->h * 20 / 100);
+            tri(ren, cx, cy + c->h * 2 / 100 - 1, hh, -2);
+            text(ren, c->sub, cx, cy + c->h * 22 / 100, lw, c->h * 20 / 100);
+            break;
+        }
+        default: text(ren, c->label, cx, cy, lw, lh); break;
         }
     }
 }
 
-static void label(SDL_Renderer *r, const char *s, int cx, int cy, int maxw, int maxh)
+/* what the controls show: when it is unchanged the cached texture is reused */
+static void signature(const Touch *t, int sig[16])
 {
-    int sc = 1, w;
-    while ((w = statekeys_text_width(s, sc + 1)) <= maxw && 7 * (sc + 1) <= maxh) sc++;
-    w = statekeys_text_width(s, sc);
-    int x = cx - w / 2, y = cy - 7 * sc / 2;
-    for (const char *p = s; *p; p++, x += 6 * sc) {
-        const uint8_t *gl = statekeys_glyph(*p);
-        for (int col = 0; col < 5; col++)
-            for (int row = 0; row < 7; row++)
-                if (gl[col] & (1 << row)) fill_rect(r, x + col * sc, y + row * sc, sc, sc);
-    }
+    const TouchLayout *L = &t->L;
+    int mask = 0, kx, ky;
+    for (int i = 0; i < TC_COUNT && i < 31; i++) if (touch_ctl_down(t, i)) mask |= 1 << i;
+    touch_knob(t, &kx, &ky);
+    int v[16] = { L->win_w, L->win_h, L->cx, L->cy, L->cw, L->ch, t->size, t->dialog, t->zoom_lit, mask, kx, ky,
+                  L->overlay, L->panel, 1, 0 };
+    memcpy(sig, v, sizeof v);
 }
 
 void touch_draw(Touch *t, SDL_Renderer *ren)
@@ -456,54 +670,48 @@ void touch_draw(Touch *t, SDL_Renderer *ren)
     if (SDL_GetRendererOutputSize(ren, &ow, &oh) != 0 || ow <= 0) return;
     touch_resize(t, ow, oh);
     const TouchLayout *L = &t->L;
-    int a0 = 255 * t->opacity / 100;           /* over the picture: fainter */
-    int a = L->c[TC_STICK].over ? a0 * 3 / 4 : a0;
+    /* portrait: the panel is the controls' own space, drawn solid; anywhere
+     * else they share the screen with the picture, at the opacity setting */
+    int alpha = L->panel ? 255 : 255 * t->opacity / 100;
+    SDL_Texture *tex = (SDL_Texture *)t->cache;
+    int sig[16];
+    signature(t, sig);
+    if (tex && memcmp(sig, t->cache_sig, sizeof sig)) {
+        int tw = 0, th = 0;
+        SDL_QueryTexture(tex, NULL, NULL, &tw, &th);
+        if (tw != ow || th != oh) { SDL_DestroyTexture(tex); tex = NULL; t->cache = NULL; }
+    }
+    int fresh = 0;
+    if (!tex && SDL_RenderTargetSupported(ren)) {
+        tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, ow, oh);
+        if (tex) { SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND); t->cache = tex; fresh = 1; }
+    }
     SDL_BlendMode old;
     SDL_GetRenderDrawBlendMode(ren, &old);
-    SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
-
-    /* the joystick: a ring with four wedge ticks and a knob */
-    SDL_SetRenderDrawColor(ren, 255, 255, 255, a / 3);
-    ring(ren, L->stick_cx, L->stick_cy, L->stick_r, 0);
-    SDL_SetRenderDrawColor(ren, 255, 255, 255, a);
-    ring(ren, L->stick_cx, L->stick_cy, L->stick_r, L->stick_r - (L->unit / 8 > 2 ? L->unit / 8 : 2));
-    int tk = L->unit / 4 > 3 ? L->unit / 4 : 3;
-    fill_rect(ren, L->stick_cx - tk / 2, L->stick_cy - L->stick_r + tk, tk, tk);
-    fill_rect(ren, L->stick_cx - tk / 2, L->stick_cy + L->stick_r - 2 * tk, tk, tk);
-    fill_rect(ren, L->stick_cx - L->stick_r + tk, L->stick_cy - tk / 2, tk, tk);
-    fill_rect(ren, L->stick_cx + L->stick_r - 2 * tk, L->stick_cy - tk / 2, tk, tk);
-    int kx, ky;
-    touch_knob(t, &kx, &ky);
-    SDL_SetRenderDrawColor(ren, 255, 255, 255, touch_ctl_down(t, TC_STICK) ? a : a * 2 / 3);
-    ring(ren, kx, ky, L->unit * 7 / 10, 0);
-
-    for (int i = TC_SWORD; i < TC_COUNT; i++) {
-        const TouchCtl *c = &L->c[i];
-        a = c->over ? a0 * 3 / 4 : a0;
-        int down = touch_ctl_down(t, i);
-        int cx = c->x + c->w / 2, cy = c->y + c->h / 2;
-        /* a dark backing keeps the label legible over busy art */
-        SDL_SetRenderDrawColor(ren, 0, 0, 0, (Uint8)(a / 2));
-        if (c->shape == TSH_CIRCLE) ring(ren, cx, cy, c->w / 2, 0);
-        else fill_rect(ren, c->x, c->y, c->w, c->h);
-        /* tint: sword red, magic blue, combo amber, the rest neutral */
-        int cr = 255, cg = 255, cb = 255;
-        if (i == TC_SWORD) { cr = 255; cg = 110; cb = 100; }
-        else if (i == TC_MAGIC) { cr = 120; cg = 160; cb = 255; }
-        else if (i == TC_COMBO) { cr = 255; cg = 200; cb = 90; }
-        SDL_SetRenderDrawColor(ren, (Uint8)cr, (Uint8)cg, (Uint8)cb, (Uint8)(down ? a : a / 3));
-        if (c->shape == TSH_CIRCLE) ring(ren, cx, cy, c->w / 2, 0);
-        else fill_rect(ren, c->x, c->y, c->w, c->h);
-        SDL_SetRenderDrawColor(ren, (Uint8)cr, (Uint8)cg, (Uint8)cb, (Uint8)a);
-        if (c->shape == TSH_CIRCLE) ring(ren, cx, cy, c->w / 2, c->w / 2 - (L->unit / 10 > 2 ? L->unit / 10 : 2));
-        else {
-            int b = L->unit / 12 > 1 ? L->unit / 12 : 1;
-            fill_rect(ren, c->x, c->y, c->w, b); fill_rect(ren, c->x, c->y + c->h - b, c->w, b);
-            fill_rect(ren, c->x, c->y, b, c->h); fill_rect(ren, c->x + c->w - b, c->y, b, c->h);
-        }
-        SDL_SetRenderDrawColor(ren, 255, 255, 255, (Uint8)(a > 255 ? 255 : (a * 5 / 4 > 255 ? 255 : a * 5 / 4)));
-        label(ren, c->label, cx, cy, c->w * 7 / 10, c->h * 4 / 10 > 7 ? c->h * 4 / 10 : 7);
+    if (!tex) {                                  /* no render targets: draw straight, solid */
+        SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_NONE);
+        draw_controls(t, ren, 0, 0);
+        SDL_SetRenderDrawBlendMode(ren, old);
+        return;
+    }
+    if (fresh || memcmp(sig, t->cache_sig, sizeof sig)) {
+        SDL_Texture *prev = SDL_GetRenderTarget(ren);
+        SDL_SetRenderTarget(ren, tex);
+        SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_NONE);
+        SDL_SetRenderDrawColor(ren, 0, 0, 0, 0);
+        SDL_RenderClear(ren);
+        draw_controls(t, ren, 0, 0);
+        SDL_SetRenderTarget(ren, prev);
+        memcpy(t->cache_sig, sig, sizeof sig);
     }
     SDL_SetRenderDrawBlendMode(ren, old);
+    SDL_SetTextureAlphaMod(tex, (Uint8)alpha);
+    SDL_RenderCopy(ren, tex, NULL, NULL);
+}
+
+void touch_shutdown(Touch *t)
+{
+    if (t->cache) SDL_DestroyTexture((SDL_Texture *)t->cache);
+    t->cache = NULL;
 }
 #endif

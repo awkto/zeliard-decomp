@@ -1,4 +1,5 @@
-/* touch.h — on-screen touch controls drawn by the port itself (issue #54).
+/* touch.h — on-screen touch controls drawn by the port itself (issue #54,
+ * restyled for #139 step 2).
  *
  * Two halves.  The first is pure C with no SDL: the layout (where each control
  * sits for a given window size), the hit-test, the joystick's direction zones,
@@ -7,44 +8,58 @@
  * (HAVE_SDL) turns SDL_FINGER* events into calls on the first and draws the
  * overlay with SDL_Render primitives after the presented frame.
  *
- * The layout is what the wasm/Android builds taught the player: a movement
- * joystick bottom-left (left/right walk, up jumps, down kneels, the diagonals
- * jump-walk), Sword and Magic bottom-right with an auto-repeating combo button
- * (UP + DOWN + Sword pulsed, the DOSBox-X attack-keys behaviour), a top row of
- * 1..9 / Y / N for the game's prompts, and a second row with Esc (pause), Items
- * (Enter), quick save and quick load.  Everything is positioned relative to the
- * window, so it fits landscape and portrait.
+ * The look and the arrangement are the shipped Android / wasm apps'
+ * (zeliard-android TouchOverlayView.kt, the zeliard-wasm page): in portrait the
+ * game sits at the top and a navy panel below holds a strip of Z 1..9 Y N, a
+ * movement stick on the left (left/right walk, up jumps, down kneels, the
+ * diagonals jump-walk), round action buttons on the right (SWORD crimson,
+ * MAGIC teal, the gold combo "UP+DOWN + SWORD", JUMP green) and a bottom row
+ * of pills: gear (the in-game menu), ESC, SAVE, LOAD, MAP, SPD (the F9 speed
+ * dialog), ENTER (items) and FF (held: fast-forward).  In landscape the same
+ * controls go into the pillarbox columns beside the picture, or over it when
+ * there is no room, drawn at the opacity setting.
  *
  * The result goes down the same paths keyboard and controller use: direction
- * bits, button bits, the held menu bit, and one-shot events (pause, quick
- * save/load, typed characters).  Nothing here touches the engine. */
+ * bits, button bits, the held menu bit, and one-shot events (pause, the menu,
+ * the map, quick save/load, typed characters).  Nothing here touches the
+ * engine. */
 #ifndef ZEL_TOUCH_H
 #define ZEL_TOUCH_H
 #include <stdint.h>
 
 enum {                                   /* control ids; TC_NONE = nothing there */
     TC_NONE = -1,
-    TC_STICK = 0, TC_SWORD, TC_MAGIC, TC_COMBO,
-    TC_ITEMS, TC_ESC, TC_QSAVE, TC_QLOAD,
-    TC_TURBO,                            /* held: fast-forward (host feature) */
+    TC_STICK = 0, TC_SWORD, TC_MAGIC, TC_COMBO, TC_JUMP,
+    /* the pill row, in this order left to right */
+    TC_GEAR, TC_ESC, TC_QSAVE, TC_QLOAD, TC_MAP, TC_SPEED, TC_ITEMS,
+    TC_TURBO,                            /* FF, held: fast-forward (host feature) */
+    TC_ZOOM,                             /* the strip's Z: the zoom key */
     TC_KEY0,                             /* TC_KEY0 + i: i = 0..8 -> '1'..'9', 9 -> 'Y', 10 -> 'N' */
     TC_NKEYS = 11,
     TC_COUNT = TC_KEY0 + TC_NKEYS
 };
+#define TC_PILL0  TC_GEAR                /* the pills: TC_PILL0 .. TC_PILL0 + TC_NPILLS - 1 */
+#define TC_NPILLS 8
+#define TC_NSTRIP (1 + TC_NKEYS)         /* Z + 1..9 Y N */
 
 enum { TSH_CIRCLE = 0, TSH_RECT };
+enum { TI_NONE = 0, TI_GEAR, TI_FF, TI_UPDOWN };   /* drawn icons */
 
 typedef struct {
     int  shape;                          /* TSH_* */
     int  x, y, w, h;                     /* bounding box, window pixels */
     char label[8];
-    int  over;                           /* overlaps the game picture (drawn fainter) */
+    char sub[8];                         /* a second, smaller line (the combo's "SWORD") */
+    int  icon;                           /* TI_*: drawn before / instead of the label */
+    int  over;                           /* overlaps the game picture */
 } TouchCtl;
 
 typedef struct {
     int win_w, win_h, portrait;
     int cx, cy, cw, ch;                  /* where the game picture is drawn */
     int overlay;                         /* 1: no free space, the controls sit over the picture */
+    int panel;                           /* portrait: the controls own the panel below the picture (drawn opaque) */
+    int panel_y;                         /* ...which starts here */
     int unit;                            /* the size everything is a multiple of */
     int stick_cx, stick_cy, stick_r;     /* the joystick base; its hit zone is larger */
     TouchCtl c[TC_COUNT];
@@ -85,7 +100,8 @@ int  touch_mode_by_name(const char *s);         /* -1 unknown */
 const char *touch_mode_name(int mode);          /* "auto" / "on" / "off" (the ini spelling) */
 
 /* TEV_TAP: a finger came down on no control (x, y = window pixel) */
-enum { TEV_NONE = 0, TEV_ESC, TEV_ITEMS, TEV_QSAVE, TEV_QLOAD, TEV_CHAR, TEV_TAP };
+enum { TEV_NONE = 0, TEV_ESC, TEV_ITEMS, TEV_QSAVE, TEV_QLOAD, TEV_CHAR, TEV_TAP,
+       TEV_MENU, TEV_MAP, TEV_SPEED, TEV_ZOOM };
 typedef struct { int kind; char ch; int x, y; } TouchEvent;
 
 #define TOUCH_MAX_FINGERS 10
@@ -106,6 +122,10 @@ typedef struct {
     int         visible;                 /* shown (and listening) right now */
     int         size, opacity;           /* percent */
     int         dialog;                  /* a dialog (F7 restore) owns the screen: relabelled buttons */
+    unsigned    presses;                 /* fingers that came down on a control, ever (the host's haptic tick) */
+    int         zoom_lit;                /* the Z key shows the zoom is on (drawing only) */
+    void       *cache;                   /* SDL: an SDL_Texture * holding the drawn controls, redrawn only */
+    int         cache_sig[16];           /* ...when this signature of what they show changes */
 } Touch;
 
 /* size_pct / opacity_pct < 0 take the defaults (100 / 50). */
@@ -123,6 +143,8 @@ void touch_set_opacity(Touch *t, int opacity_pct);
 void touch_release(Touch *t);
 /* Dialog mode: Esc/Items/Sword/Magic read CANCEL/OK/PICK/DEL. */
 void touch_set_dialog(Touch *t, int on);
+/* Light the Z key (the zoom is on). */
+void touch_set_zoom_lit(Touch *t, int on);
 
 /* A finger touched down / moved / lifted at window pixel (x, y).  Ignored while
  * the overlay is hidden in `off`.  In `auto` the first touch shows it. */
@@ -139,6 +161,7 @@ void touch_note_other_input(Touch *t);
  * state machine in autoatk.h (main.c feeds touch_combo_held() to it). */
 uint8_t touch_dirs(const Touch *t);
 uint8_t touch_buttons(const Touch *t);
+int     touch_sword_held(const Touch *t);            /* SWORD is down: in a cavern main.c makes it the auto-fire (S) */
 int     touch_combo_held(const Touch *t);            /* the COMBO button is down: main.c runs autoatk.h on it */
 int     touch_menu_held(const Touch *t);
 int     touch_turbo_held(const Touch *t);            /* the TURBO button is down */
@@ -155,8 +178,15 @@ int  touch_next_event(Touch *t, TouchEvent *e);
 /* Feed an SDL event; `out_w`/`out_h` is the renderer's output size.  Returns 1
  * when it was a finger event. */
 int  touch_handle_sdl(Touch *t, const SDL_Event *e, int out_w, int out_h);
-/* Draw the overlay (semi-transparent, over whatever is already rendered). */
+/* Draw the overlay over whatever is already rendered: opaque on the portrait
+ * panel, at the opacity setting elsewhere. */
 void touch_draw(Touch *t, SDL_Renderer *ren);
+/* Free the cached texture (before the renderer goes). */
+void touch_shutdown(Touch *t);
+#endif
+/* The renderer lost its targets (Android context loss): redraw the cache. */
+void touch_invalidate(Touch *t);
+#ifdef HAVE_SDL
 #endif
 
 #endif

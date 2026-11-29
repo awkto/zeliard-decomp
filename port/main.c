@@ -40,6 +40,7 @@
 #include "input.h"
 #endif
 #include "touch.h"
+#include "platform.h"
 #include "menu.h"
 /* #139: the in-game menu (Esc / Android Back / pad Start).  Every SDL build but the web
  * page, which keeps its HTML settings panel and the plain Esc pause. */
@@ -180,6 +181,9 @@ typedef struct {
 #endif
     int      menu_layout;               /* --menu-layout: MENU_LAYOUT_MOBILE on Android, else desktop */
     int      touch_cfg;                 /* #139: the menu changed the touch settings: write them to zeliard.ini */
+    int      haptics;                   /* #139: touch.haptics, a tick on every control press (Android) */
+    int      landscape;                 /* #139: orientation=landscape (Android; portrait is the phone default) */
+    unsigned touch_presses_seen;        /* touch.presses already ticked */
     int      audio_cur;                 /* the sound device this run uses (the menu shows it) */
     int      video_next, audio_next;    /* #139: a driver / sound device picked in the menu for the next start (-1 = unchanged) */
     int      zoom;                      /* Z: the zoom level (render.h ZOOM_*): 1 crops the decorative border (present.h); 2, 3 are the wide view's zoom-out levels (#126) */
@@ -970,16 +974,16 @@ static void present_frame(App *a, int sw, int sh)
         present_set_portrait_top(touch_visible(&a->touch));
         present_set_zoom(zoomed);
         touch_set_dialog(&a->touch, a->rest.state || a->spd.state || a->sync_dlg);
+        touch_set_zoom_lit(&a->touch, a->zoom != ZOOM_NORMAL);
     }
     if (present_render(a->ren, a->tex, sw, sh, dw, dh, a->filter) != 0)
         fprintf(stderr, "[video] present: %s\n", SDL_GetError());
     osd_draw(a);
     mv_draw(a);                              /* the M-key map viewer / the town note */
+    touch_draw(&a->touch, a->ren);           /* #54: over the frame, after the filter */
 #ifdef ZEL_MENU
     if (menu_ui_open(&a->menu)) menu_ui_draw(&a->menu, &a->menu_host, a->ren);   /* #139: the menu owns the screen and the fingers */
-    else
 #endif
-    touch_draw(&a->touch, a->ren);           /* #54: over the frame, after the filter */
 #ifndef __EMSCRIPTEN__
     present_dump(a);
 #endif
@@ -1052,6 +1056,22 @@ static const char *const MENU_VIDEO[VID_COUNT] = { "MCGA / VGA", "CGA", "CGA 2-c
 static const char *const MENU_AUDIO[3] = { "AdLib", "PC speaker", "Tandy" };
 static const char *const MENU_TOUCH[3] = { "Auto", "On", "Off" };
 
+/* #139 step 2: portrait or landscape.  Android turns the screen (ZeliardActivity,
+ * through platform.c); a desktop window has no orientation, so it is turned
+ * instead (width and height swapped), which is how the phone layouts are tried
+ * on a desktop with --menu-layout mobile. */
+static void orientation_set(App *a, int landscape)
+{
+    a->landscape = landscape != 0;
+    if (platform_has_orientation()) { platform_set_orientation(a->landscape); return; }
+#ifndef __EMSCRIPTEN__
+    int w = 0, h = 0;
+    if (!a->win || a->fullscreen) return;
+    SDL_GetWindowSize(a->win, &w, &h);
+    if ((w > h) != a->landscape && w != h) SDL_SetWindowSize(a->win, h, w);
+#endif
+}
+
 static int menu_wide_zoom(const App *a) { return a->wide && a->video == VID_MCGA; }
 
 /* a slot file's time, or 0 when there is none */
@@ -1087,6 +1107,8 @@ static int mh_get(void *ctx, int id, int arg)
     case MI_TOUCH_MODE:    return a->touch.mode;
     case MI_TOUCH_SIZE:    return a->touch.size;
     case MI_TOUCH_OPACITY: return a->touch.opacity;
+    case MI_TOUCH_HAPTICS: return a->haptics;
+    case MI_ORIENTATION:   return a->landscape;
     default:               return 0;
     }
 }
@@ -1111,6 +1133,8 @@ static void mh_set(void *ctx, int id, int arg, int v)
     case MI_TOUCH_MODE: touch_set_mode(&a->touch, v); a->touch_cfg = 1; break;
     case MI_TOUCH_SIZE: touch_set_size(&a->touch, v); a->touch_cfg = 1; break;
     case MI_TOUCH_OPACITY: touch_set_opacity(&a->touch, v); a->touch_cfg = 1; break;
+    case MI_TOUCH_HAPTICS: a->haptics = v != 0; a->touch_cfg = 1; if (a->haptics) platform_haptic_tick(); break;
+    case MI_ORIENTATION: orientation_set(a, v); a->touch_cfg = 1; break;
     default: break;
     }
 }
@@ -1145,6 +1169,7 @@ static void mh_text(void *ctx, int id, int arg, int v, char *out, size_t n)
     case MI_SPEED:      snprintf(out, n, "%d%s", v, v == 10 - SPEED_DEFAULT ? " (default)" : ""); break;
     case MI_TOUCH_MODE: snprintf(out, n, "%s", MENU_TOUCH[v >= 0 && v < 3 ? v : 0]); break;
     case MI_TOUCH_SIZE: case MI_TOUCH_OPACITY: snprintf(out, n, "%d%%", v); break;
+    case MI_ORIENTATION: snprintf(out, n, "%s", v ? "Landscape" : "Portrait"); break;
     case MI_SAVE_SLOT: case MI_LOAD_SLOT:
         if (!menu_slot_time(a, arg, out, n)) snprintf(out, n, "empty");
         break;
@@ -1277,7 +1302,19 @@ static void pump_events(App *a, Game *g)
             if (a->bg_paused) { a->bg_paused = 0; a->paused = 0; }
             break;
 #endif
-        case SDL_CONTROLLERDEVICEADDED:   pad_open(a, e.cdevice.which); break;
+        case SDL_CONTROLLERDEVICEADDED:
+            if (!a->pad) {
+                pad_open(a, e.cdevice.which);
+                /* #139: a controller connected: in auto the on-screen controls make way (a touch brings them back) */
+                if (a->pad && a->touch.mode == TOUCH_AUTO && touch_visible(&a->touch)) {
+                    touch_note_other_input(&a->touch);
+                    statekeys_osd(&a->sk, "CONTROLLER: TOUCH CONTROLS HIDDEN");
+                }
+            }
+            break;
+        case SDL_RENDER_TARGETS_RESET: case SDL_RENDER_DEVICE_RESET:
+            touch_invalidate(&a->touch);       /* the cached controls texture lost its pixels */
+            break;
         case SDL_CONTROLLERDEVICEREMOVED: pad_closed(a, e.cdevice.which); break;
         case SDL_FINGERDOWN: case SDL_FINGERMOTION: case SDL_FINGERUP: {
             int ow = 0, oh = 0;
@@ -1391,6 +1428,10 @@ static void pump_events(App *a, Game *g)
         }
         switch (te.kind) {
         case TEV_ESC:   if (a->mv_open) mv_close(a); else a->esc_edge = 1; break;
+        case TEV_MENU:  if (a->mv_open) mv_close(a); if (!a->paused) a->esc_edge = 1; break;   /* the gear: Back's menu (a cutscene: skip, as Esc) */
+        case TEV_MAP:   mv_toggle(a, g); break;
+        case TEV_SPEED: if (g) a->speed_req = 1; break;
+        case TEV_ZOOM:  zoom_key(a); break;
         case TEV_ITEMS: if (a->paused) resume_now(a); break;
         case TEV_QSAVE: if (g) { statekeys_request(&a->sk, &a->sh, STATE_REQ_SAVE, -1); } break;
         case TEV_QLOAD: if (g) { statekeys_request(&a->sk, &a->sh, STATE_REQ_LOAD, -1); } break;
@@ -1407,6 +1448,10 @@ static void pump_events(App *a, Game *g)
     }
     a->touch_prev_dirs = tdirs;
     a->touch_prev_btn = touch_buttons(&a->touch);
+    if (a->touch.presses != a->touch_presses_seen) {     /* #139: a control was pressed: a haptic tick */
+        a->touch_presses_seen = a->touch.presses;
+        if (a->haptics) platform_haptic_tick();
+    }
     turbo_poll(a);
 }
 
@@ -2899,9 +2944,9 @@ static void present(Game *g)
     uint8_t b = pad_btns(a);
     int combo = a->sk_combo;
     b |= key_btns(a, k, 0, combo);
-    b |= touch_buttons(&a->touch);
+    b |= touch_buttons(&a->touch) & ~1;          /* #139: the touch SWORD is the auto-fire (S), as on the shipped apps */
     autoatk_step(&a->atk, input_key_down(&a->in, ACT_COMBO, 0, k, combo) || touch_combo_held(&a->touch),
-                 input_key_down(&a->in, ACT_AUTOFIRE, 0, k, combo), &g->dirs, &b);
+                 input_key_down(&a->in, ACT_AUTOFIRE, 0, k, combo) || touch_sword_held(&a->touch), &g->dirs, &b);
     set_buttons(g, b);
     g->menu_key = (uint8_t)(key_menu(a, k, 0) || pad_menu(a));   /* FF18 bit0 */
     /* test hook (#138): ZEL_LIVE_SCRIPT=TOKENS adds --script-style input to a windowed cavern run, one token-frame a
@@ -3068,6 +3113,8 @@ static void config_capture(Config *c, const App *a, const char *dir, int backend
         snprintf(c->touch, sizeof c->touch, "%s", touch_mode_name(a->touch.mode));
         c->touch_size = a->touch.size;
         c->touch_opacity = a->touch.opacity;
+        c->touch_haptics = a->haptics;
+        snprintf(c->orientation, sizeof c->orientation, "%s", a->landscape ? "landscape" : "portrait");
     }
 #endif
 }
@@ -3334,6 +3381,8 @@ int main(int argc, char **argv)
 #ifdef HAVE_SDL
     touch_init(&a.touch, touch_mode, a.headless ? -1 : cfg.touch_size, a.headless ? -1 : cfg.touch_opacity);
 #endif
+    a.haptics = cfg.touch_haptics != 0;                   /* #139: on unless switched off */
+    a.landscape = !strcmp(cfg.orientation, "landscape");
     video_set_current(a.video);
     if (a.intro < 0) a.intro = !explicit_start;
     /* GAME.BIN comes back from the demo and starts a new game in the castle */
@@ -3575,6 +3624,12 @@ int main(int argc, char **argv)
          * not start, the keyboard path is untouched */
         if (SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER) == 0)
             for (int j = 0; j < SDL_NumJoysticks(); j++) pad_open(&a, j);
+#ifdef __ANDROID__
+        /* #139: a phone shows its controls from the start (portrait: the panel under the
+         * picture) unless a controller is already there; Auto still hides them on pad use */
+        if (a.touch.mode == TOUCH_AUTO && !a.pad) a.touch.visible = 1;
+        platform_set_orientation(a.landscape);              /* before the window: ZeliardActivity locks it */
+#endif
         int vw, vh, vscale = a.scale;
         video_size(a.video, &vw, &vh);
         /* the 640- and 720-px-wide modes are already twice as wide as MCGA, so
@@ -3658,6 +3713,7 @@ int main(int argc, char **argv)
             if (a.trace_f) { fclose(a.trace_f); fprintf(stderr, "[trace] %u frames -> %s/frames.jsonl\n", a.trace_n, a.trace_dir); }
             /* --intro-act is a tool run: it never writes the player's config */
 #ifdef HAVE_SDL
+            touch_shutdown(&a.touch);
             present_shutdown();
             if (a.tex) SDL_DestroyTexture(a.tex);
             if (a.ren) SDL_DestroyRenderer(a.ren);
@@ -3804,6 +3860,7 @@ int main(int argc, char **argv)
     audio_shutdown();
     shell_free(sh);
 #ifdef HAVE_SDL
+    touch_shutdown(&a.touch);
     present_shutdown();
     if (a.tex) SDL_DestroyTexture(a.tex);
     if (a.ren) SDL_DestroyRenderer(a.ren);

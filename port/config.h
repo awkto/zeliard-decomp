@@ -49,6 +49,8 @@ typedef struct Config {
     char touch[CONFIG_STR_MAX];         /* touch: the on-screen controls' mode, auto / on / off (#139 menu; --touch); "" = unset */
     int  touch_size;                    /* touch.size, percent of the default; -1 = unset (#54) */
     int  touch_opacity;                 /* touch.opacity, percent; -1 = unset (#54) */
+    int  touch_haptics;                 /* touch.haptics: vibrate on a control press (Android), 0/1; -1 = unset (on) (#139) */
+    char orientation[CONFIG_STR_MAX];   /* orientation: portrait / landscape (Android; the phone default is portrait); "" = unset (#139) */
     /* #42 step 2: key remapping.  `key.<action>` and `pad.<action>` are kept in
      * the order they were read; a later line for the same action replaces the
      * value in place.  n_key/n_pad are the counts. */
