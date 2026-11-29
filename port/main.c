@@ -844,6 +844,9 @@ static void window_follow_view(App *a)
     int lw, lh;                 /* #137: the page shapes the canvas; the backing size follows it (pump_events) */
     window_logical(a, &lw, &lh);
     if (lh > 0) web_view_aspect((double)lw / lh);
+#elif defined(__ANDROID__)
+    (void)a;                    /* the phone's window is the screen: resizing it only desynchronises SDL's idea of its
+                                 * size from the real surface (a W press drew a fraction of the picture, zoomed in) */
 #else
     if (a->win && !(SDL_GetWindowFlags(a->win) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP | SDL_WINDOW_MAXIMIZED))) {
         int ww = 0, wh = 0, lw, lh;
