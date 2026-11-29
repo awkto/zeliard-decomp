@@ -10,6 +10,8 @@
 #include "config.h"
 #include "autoatk.h"
 #include "physics.h"
+#include "menu.h"
+#include "menufont.h"
 
 static int checks, failures;
 static void ck(int ok, const char *fmt, ...)
@@ -285,6 +287,204 @@ static void t_autoatk(void)
     ck(b == 1, "...also with auto-fire on (level OR pulse)");
 }
 
+
+/* ------------------------------------------------------- the in-game menu (#139) */
+/* A fake front end: a few settings as plain ints, an action log. */
+static struct { int filter, zoom, wide, music, speed, tsize, quit, saved, load_slot, map_ok, acts; char last[32]; } fh;
+static int fh_get(void *c, int id, int arg)
+{
+    (void)c; (void)arg;
+    switch (id) {
+    case MI_FILTER: return fh.filter; case MI_ZOOM: return fh.zoom; case MI_WIDE: return fh.wide;
+    case MI_MUSIC: return fh.music; case MI_SPEED: return fh.speed; case MI_TOUCH_SIZE: return fh.tsize;
+    default: return 0;
+    }
+}
+static void fh_set(void *c, int id, int arg, int v)
+{
+    (void)c; (void)arg;
+    switch (id) {
+    case MI_FILTER: fh.filter = v; break; case MI_ZOOM: fh.zoom = v; break; case MI_WIDE: fh.wide = v; break;
+    case MI_MUSIC: fh.music = v; break; case MI_SPEED: fh.speed = v; break; case MI_TOUCH_SIZE: fh.tsize = v; break;
+    default: break;
+    }
+}
+static int fh_act(void *c, int id, int arg)
+{
+    (void)c; fh.acts++;
+    if (id == MI_QUIT) { fh.quit = 1; return 1; }
+    if (id == MI_SAVE_SLOT) { fh.saved = arg; return 1; }
+    if (id == MI_LOAD_SLOT) { fh.load_slot = arg; return 1; }
+    return 0;
+}
+static int fh_count(void *c, int id) { (void)c; return id == MI_ZOOM ? (fh.wide ? 4 : 2) : id == MI_FILTER ? 7 : 0; }
+static void fh_text(void *c, int id, int arg, int v, char *out, size_t n)
+{
+    (void)c;
+    if (id == MI_LOAD_SLOT || id == MI_SAVE_SLOT) snprintf(out, n, "%s", arg == 3 ? "29 Nov 10:00" : "empty");
+    else if (id == MI_FILTER) snprintf(out, n, "F%d", v);
+}
+static int fh_enabled(void *c, int id, int arg) { (void)c; return id == MI_LOAD_SLOT ? arg == 3 : id == MI_MAP ? fh.map_ok : 1; }
+static int fh_info(void *c, int id, int i, char *l, size_t ln, char *v, size_t vn)
+{
+    (void)c;
+    if (id != MI_KEYS || i >= 3) return 0;
+    snprintf(l, ln, "Action %d", i); snprintf(v, vn, "Key %d", i);
+    return 1;
+}
+static const MenuHost FH = { NULL, fh_get, fh_set, fh_act, fh_count, fh_text, fh_enabled, fh_info };
+
+static int row_of(const Menu *m, const char *label)
+{
+    for (int i = 0; i < m->nrows; i++) if (!strcmp(m->row[i].label, label)) return i;
+    return -1;
+}
+static int goto_row(Menu *m, const char *label)
+{
+    int i = row_of(m, label);
+    if (i >= 0) m->cur[m->depth] = i;
+    return i;
+}
+
+static void t_menu(void)
+{
+    printf("in-game menu    ");
+    memset(&fh, 0, sizeof fh);
+    fh.speed = 5; fh.tsize = 100; fh.music = 1;
+    Menu m;
+    menu_init(&m, MENU_SHOW_DESKTOP);
+    menu_open(&m, &FH);
+    ck(m.open && menu_page(&m) == MP_MAIN, "opens on the main page");
+    ck(menu_cursor(&m) == 0 && !strcmp(m.row[0].label, "Resume"), "the cursor starts on Resume");
+    ck(menu_nav(&m, &FH, MN_OK) == MR_CLOSE && !m.open, "Enter on Resume closes it (the old Esc-Enter resume)");
+    menu_open(&m, &FH);
+    ck(menu_nav(&m, &FH, MN_BACK) == MR_CLOSE && !m.open, "Back on the main page closes it (Esc Esc)");
+    menu_open(&m, &FH);
+    ck(menu_nav(&m, &FH, MN_UP) == MR_NONE && menu_cursor(&m) == 0, "no wrap above the first row");
+    ck(menu_nav(&m, &FH, MN_DOWN) == MR_MOVED && menu_cursor(&m) == 1, "Down moves");
+    /* the Map row: dimmed out of a cavern, so the cursor skips it */
+    int map = row_of(&m, "Map");
+    ck(map > 0 && !m.row[map].enabled, "Map is disabled when the host says so");
+    m.cur[0] = map - 1; menu_nav(&m, &FH, MN_DOWN);
+    ck(menu_cursor(&m) == map + 1, "the cursor skips a disabled row");
+    fh.map_ok = 1; menu_refresh(&m, &FH);
+    ck(m.row[map].enabled, "...and finds it again once enabled");
+    /* Display: a choice wraps both ways, a toggle flips */
+    goto_row(&m, "Display");
+    ck(menu_nav(&m, &FH, MN_OK) == MR_PAGE && menu_page(&m) == MP_DISPLAY, "Enter on a submenu opens it");
+    ck(row_of(&m, "Fullscreen") >= 0, "the desktop gets Fullscreen");
+    int f = goto_row(&m, "Filter");
+    ck(f >= 0 && menu_cursor(&m) == f, "the Filter row");
+    menu_nav(&m, &FH, MN_RIGHT);
+    ck(fh.filter == 1 && !strcmp(m.row[f].value, "F1"), "Right steps the choice and the row shows the host's name");
+    fh.filter = 0; menu_refresh(&m, &FH); menu_nav(&m, &FH, MN_LEFT);
+    ck(fh.filter == 6, "Left from the first value wraps to the last (count from the host)");
+    menu_nav(&m, &FH, MN_OK);
+    ck(fh.filter == 0, "Enter on a choice steps it forward, wrapping");
+    int z = goto_row(&m, "Zoom");
+    fh.zoom = 1; menu_refresh(&m, &FH); menu_nav(&m, &FH, MN_RIGHT);
+    ck(z >= 0 && fh.zoom == 0, "the zoom choice has 2 values outside the wide view");
+    goto_row(&m, "Widescreen"); menu_nav(&m, &FH, MN_OK);
+    ck(fh.wide == 1 && m.row[row_of(&m, "Widescreen")].v == 1, "Enter flips a toggle; the row's value follows");
+    goto_row(&m, "Zoom"); fh.zoom = 3; menu_refresh(&m, &FH); menu_nav(&m, &FH, MN_RIGHT);
+    ck(fh.zoom == 0, "...and 4 in it");
+    ck(menu_nav(&m, &FH, MN_BACK) == MR_PAGE && menu_page(&m) == MP_MAIN, "Back returns to the main page");
+    ck(!strcmp(m.row[menu_cursor(&m)].label, "Display"), "...with the cursor where it was");
+    /* Game: a slider clamps, steps and snaps */
+    goto_row(&m, "Game"); menu_nav(&m, &FH, MN_RIGHT);
+    ck(menu_page(&m) == MP_GAME, "Right on a submenu opens it too");
+    int sp = goto_row(&m, "Speed");
+    menu_nav(&m, &FH, MN_RIGHT);
+    ck(fh.speed == 6, "Right steps the slider");
+    fh.speed = 9; menu_refresh(&m, &FH); menu_nav(&m, &FH, MN_RIGHT);
+    ck(fh.speed == 9, "the slider stops at its top");
+    ck(menu_set_value(&m, &FH, sp, 2) == MR_CHANGED && fh.speed == 2, "a drag sets the slider");
+    ck(menu_nav(&m, &FH, MN_OK) == MR_NONE && fh.speed == 2, "Enter on a slider does nothing");
+    ck(row_of(&m, "Combo attack") >= 0 && !strcmp(m.row[row_of(&m, "Combo attack")].value, "hold A"), "the desktop's attack shortcuts are listed");
+    menu_nav(&m, &FH, MN_LEFT);
+    ck(fh.speed == 1, "Left on a slider steps it down (not Back)");
+    menu_nav(&m, &FH, MN_BACK);
+    /* Controls: the key reference from the host, no touch rows on the desktop */
+    goto_row(&m, "Controls"); menu_nav(&m, &FH, MN_OK);
+    ck(m.nrows == 4 && !strcmp(m.row[1].label, "Action 1") && !strcmp(m.row[1].value, "Key 1"), "the desktop's Controls page is the key list (+ Back)");
+    ck(row_of(&m, "Size") < 0, "no touch rows on the desktop");
+    ck(menu_nav(&m, &FH, MN_END) == MR_MOVED && !strcmp(m.row[menu_cursor(&m)].label, "Back"), "End goes to the last row");
+    menu_nav(&m, &FH, MN_HOME);
+    ck(menu_cursor(&m) == 0, "Home to the first");
+    menu_nav(&m, &FH, MN_BACK);
+    /* Load: an empty slot cannot be picked, a used one closes the menu through the host */
+    goto_row(&m, "Load state"); menu_nav(&m, &FH, MN_OK);
+    ck(!strcmp(m.row[menu_cursor(&m)].label, "Slot 3"), "the Load page opens on the first slot that has a state");
+    ck(!strcmp(m.row[3].value, "29 Nov 10:00") && !strcmp(m.row[1].value, "empty"), "the slots show their time or empty");
+    ck(menu_activate(&m, &FH, 1) == MR_NONE && fh.load_slot == 0, "an empty slot does nothing");
+    ck(menu_activate(&m, &FH, 3) == MR_CLOSE && fh.load_slot == 3 && !m.open, "a used slot loads and resumes");
+    /* Quit: a confirm page whose first row keeps playing */
+    menu_open(&m, &FH);
+    goto_row(&m, "Quit"); menu_nav(&m, &FH, MN_OK);
+    ck(menu_page(&m) == MP_QUIT && !strcmp(m.row[menu_cursor(&m)].label, "No, keep playing"), "Quit asks first, on No");
+    ck(menu_nav(&m, &FH, MN_OK) == MR_PAGE && menu_page(&m) == MP_MAIN && !fh.quit, "Enter Enter does not quit");
+    menu_nav(&m, &FH, MN_OK); menu_nav(&m, &FH, MN_DOWN);
+    ck(menu_nav(&m, &FH, MN_OK) == MR_CLOSE && fh.quit, "Yes quits");
+    /* the mobile rows */
+    Menu mm;
+    menu_init(&mm, MENU_SHOW_MOBILE);
+    menu_open(&mm, &FH);
+    goto_row(&mm, "Controls"); menu_nav(&mm, &FH, MN_OK);
+    ck(row_of(&mm, "Touch controls") == 0 && row_of(&mm, "Size") == 1 && row_of(&mm, "Opacity") == 2 && mm.nrows == 4,
+       "mobile Controls: mode, size, opacity, Back");
+    ck(menu_set_value(&mm, &FH, 1, 133) == MR_CHANGED && fh.tsize == 130, "a size drag snaps to the step of 10");
+    menu_nav(&mm, &FH, MN_BACK); goto_row(&mm, "Display"); menu_nav(&mm, &FH, MN_OK);
+    ck(row_of(&mm, "Fullscreen") < 0, "no Fullscreen row on a phone");
+
+    /* the layouts */
+    MenuLayout L;
+    menu_open(&m, &FH);
+    menu_layout(&L, &m, 1280, 800, MENU_LAYOUT_DESKTOP, 0);
+    ck(L.px > 0 && L.px + L.pw < 1280 && L.py > 0 && L.py + L.ph <= 800, "desktop: a centred panel inside the window");
+    ck(L.pw < 1280 * 2 / 3 && L.nvis >= m.nrows, "desktop: compact, and the main page fits without scrolling");
+    ck(L.scale == 2, "desktop 1280x800: text at 2x");
+    int x, y, w, h, part;
+    menu_row_rect(&L, 2, &x, &y, &w, &h);
+    ck(menu_hit(&L, &m, x + 5, y + h / 2, &part) == 2 && part == MH_ROW, "a click inside row 2 hits it");
+    ck(menu_hit(&L, &m, 2, 2, &part) == -1, "outside the panel: nothing");
+    menu_layout(&L, &mm, 1080, 2400, MENU_LAYOUT_MOBILE, 0);
+    ck(L.row_h >= 100 && L.scale >= 3, "mobile portrait: thumb-sized rows, large text");
+    ck(L.pw <= 1080 && L.px >= 0 && L.nvis >= mm.nrows, "mobile portrait: the page fits the width and the height");
+    menu_init(&mm, MENU_SHOW_MOBILE); menu_open(&mm, &FH);
+    menu_layout(&L, &mm, 2400, 1080, MENU_LAYOUT_MOBILE, 0);
+    ck(L.pw < 2400 && L.nvis < mm.nrows, "mobile landscape: a capped column that scrolls the main page");
+    mm.cur[0] = mm.nrows - 1;
+    menu_layout(&L, &mm, 2400, 1080, MENU_LAYOUT_MOBILE, 0);
+    ck(L.top > 0 && L.top + L.nvis >= mm.nrows, "the scroll follows the cursor to the last row");
+    menu_scroll(&mm, &L, -100);
+    ck(mm.top[0] == 0, "scrolling clamps at the top");
+    ck(menu_hit(&L, &mm, L.back_x, L.back_y, &part) == -1 && part == MH_TITLE_BACK, "the round back button");
+    /* a choice row's arrows and a slider's track */
+    menu_init(&mm, MENU_SHOW_MOBILE); menu_open(&mm, &FH);
+    goto_row(&mm, "Game"); menu_nav(&mm, &FH, MN_OK);
+    menu_layout(&L, &mm, 1080, 2400, MENU_LAYOUT_MOBILE, 0);
+    int s0 = row_of(&mm, "Speed"), x0, x1, ty;
+    menu_row_rect(&L, s0, &x, &y, &w, &h);
+    ck(menu_hit(&L, &mm, x + w - 5, y + h / 2, &part) == s0 && part == MH_RIGHT, "the right arrow of a slider");
+    menu_track(&L, s0, &x0, &x1, &ty);
+    ck(menu_hit(&L, &mm, (x0 + x1) / 2, ty, &part) == s0 && part == MH_TRACK, "the slider's track");
+    ck(menu_track_value(&L, mm.row[s0].it, s0, x0) == 0 && menu_track_value(&L, mm.row[s0].it, s0, x1) == 9 &&
+       menu_track_value(&L, mm.row[s0].it, s0, x1 + 500) == 9, "the track maps its ends to the range, clamped");
+    ck(menu_layout_by_name("mobile") == MENU_LAYOUT_MOBILE && menu_layout_by_name("desktop") == MENU_LAYOUT_DESKTOP &&
+       menu_layout_by_name("tv") == -1, "--menu-layout names");
+    /* the font: lower case exists, fixed pitch */
+    const uint8_t *g = menufont_glyph('g'), *G = menufont_glyph('G'), *q = menufont_glyph('\x01');
+    int lit = 0;
+    for (int r = 0; r < MENUFONT_H; r++) lit += g[r] != 0;
+    ck(lit > 4 && memcmp(g, G, MENUFONT_H) != 0, "the menu font has its own lower case");
+    ck(q == menufont_glyph('?') && menufont_text_width("Resume", 2) == 6 * MENUFONT_W * 2, "out-of-range glyphs are '?'; fixed pitch");
+    /* the touch mode key */
+    Config c; config_init(&c);
+    ck(config_set(&c, "touch", "off") == 1 && !strcmp(c.touch, "off") && config_set(&c, "touch", "maybe") == 0, "touch=auto|on|off");
+    char buf[4096]; config_render(&c, buf, sizeof buf);
+    ck(strstr(buf, "touch=off\n") != NULL, "touch= is written back");
+}
+
 int main(void)
 {
     t_defaults();  printf("ok\n");
@@ -296,6 +496,7 @@ int main(void)
     t_paths();     printf("ok\n");
     t_binds();     printf("ok\n");
     t_autoatk();   printf("ok\n");
+    t_menu();      printf("ok\n");
     printf("%d checks, %d failures\n", checks, failures);
     return failures != 0;
 }

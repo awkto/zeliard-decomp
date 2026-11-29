@@ -75,6 +75,8 @@ void statekeys_queue(StateKeys *k, int kind, int slot)
     k->q_n++;
 }
 
+int statekeys_blocked(const Shell *s) { return overlay_owns_loop(s); }
+
 void statekeys_request(StateKeys *k, const Shell *s, int kind, int slot)
 {
     if (overlay_owns_loop(s)) {

@@ -46,6 +46,7 @@ typedef struct Config {
     int  speaker;                       /* 1 = PC speaker, 0 = AdLib; -1 = unset (older files; `audio` wins) */
     char audio[CONFIG_STR_MAX];         /* sound back end: adlib / speaker / tandy; "" = unset */
     int  volume;                        /* carried if present; -1 = unset */
+    char touch[CONFIG_STR_MAX];         /* touch: the on-screen controls' mode, auto / on / off (#139 menu; --touch); "" = unset */
     int  touch_size;                    /* touch.size, percent of the default; -1 = unset (#54) */
     int  touch_opacity;                 /* touch.opacity, percent; -1 = unset (#54) */
     /* #42 step 2: key remapping.  `key.<action>` and `pad.<action>` are kept in

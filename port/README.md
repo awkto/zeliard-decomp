@@ -54,7 +54,7 @@ cd port
 make                 # port/zeliard (SDL2 if pkg-config/sdl2-config finds it, else headless) + 16 test binaries
 make test            # physics (194) + combat/AI (256) + town (176) + boss (642) + shop (200)
                      #   + status (87) + playthrough (187) + audio (412) + cutscene (52)
-                     #   + video (198) + config (76) + sync (144) + mapview (105) + smooth (226) = 2955 assertions.  Needs no game files:
+                     #   + video (198) + config (136) + sync (144) + mapview (105) + smooth (226) = 3015 assertions.  Needs no game files:
                      #   every binary skips its data half when zeliard/ is not there.
 make verify          # 235 headless renders diffed against the DOSBox captures in docs/screenshots/,
                      #   plus the gd decoders vs tools/grp2png.py over all 31 intro/ending resources
@@ -261,7 +261,7 @@ build's.
 | Z | **zoom** (`key.zoom`): crops the decorative stone frame so the playfield and the HUD panel under it fill the window (`--zoom` starts there; remembered as `zoom=` in the config).  Applies to the cavern, the town, the shops and the status screen, which share one frame; the title, the intro and the ending are full pictures and are never cropped.  Flashes *ZOOM ON* / *ZOOM OFF*.  Presentation only (a source rectangle in `present.c`), so it combines with every display filter including crt-curved.  **In the wide view (W) Z is a four-level zoom** (#126, `docs/WIDESCREEN.md` 8.1): *cropped* (the above), *normal* (the 36 x 18 view), *zoom-out 1* (36 x 24 cells, 384x248: 6 more live rows) and *zoom-out 2* (62 x 28 cells, 592x280, about 16:9: 10 more rows and 13 more columns each side, all live with the wide simulation below; a cavern that runs a narrower ring shows the columns past it as scenery, drawn from the map and shaded a quarter).  The level only changes how much of the live ring is shown, never the simulation.  The level is `zoom=0..3` in the config (0 normal / off, 1 cropped, 2 and 3 the zoom-out levels; `--zoom` is 1, `--zoom=N` any), the flash names it (*ZOOM: OUT 2*), and the web start screen has a Zoom select.  It works with T (the extra rows and the scenery slide too), every filter, fullscreen and the M viewer; a boss room, town or menu keeps the original frame.  Outside the wide view Z stays the plain crop on / off |
 | T | **smooth scrolling** (`key.smooth`, `--smooth` / `--smooth=N`, `smooth=0..3` in the config; off by default; #127, #138): T cycles four modes, the name flashing on screen (`SMOOTH: OFF / CAMERA / FULL / SOFT`).  **Camera** (1; the old `smooth=1`, `on` and plain `--smooth`) is the slide described below, unchanged: every move, the camera's and each sprite's, slides over the one step it happened in.  **Full** (2) keeps that camera and spreads each enemy's, shot's, spell's and town NPC's *own* move over that object's own pace (the steps since its previous move, up to 4): a slime that steps a cell every 4th step glides at 2 px a step instead of sliding 8 px in one step and standing for three, which is what made camera mode feel uncanny (the world glides, the enemies hop).  A move that comes before the glide is done starts from where the object is shown, so nothing snaps back; a spawn, a slot that became another object, a jump of more than 3 cells, a door or a camera jump snaps.  Objects are matched on the low five bits of their type, so the AIs' state bits (0x60, 0x80) do not break a glide.  The hero and the lifts, gates and platforms keep the per-step slide, so a lift stays locked under him.  The cost: a gliding object is shown up to (pace - 1) / pace of a cell behind where the game has it (never ahead); collisions are the game's, unchanged.  **Soft** (3) is camera's slide on an ease-out that lands at 60 % of the step and holds (at speed 6's 4 frames a step: 8, 3, 0, 0 px to go): the world and the sprites land on the original's cells together every step, so the original's step rhythm stays but nothing jumps 8 px between two pictures.  (A 2 or 4 px quantised glide was the other candidate; at 4 display frames a step a 2 px quantum is the linear slide itself and 4 px is a half-cell judder, so the ease was chosen.)  `ZEL_LIVE_SCRIPT=TOKENS` (test only) feeds `--script` tokens to a windowed run, and `--smooth-log` adds `SM O` lines (each enemy's drawn position per picture), for recording and measuring the modes.  The camera slide: the game still steps about 12 times a second in whole 8 px cells and the new state is on screen the moment it happens, but the cavern's scroll, the hero, enemies, shots and spells are drawn displaced back to where the previous step had them and slide to their true place over the step (`smooth.c`; the offset at progress `t` is `(previous - current) * (1 - t)`, linear, so a held key scrolls at constant speed).  The moving fixtures (A elevators, B gates, C platforms, which the game keeps as ring tiles) get their own slide by screen-cell delta, drawn over the scenery, so a lift the hero rides stays under him while the rock scrolls past (it used to slide with the world and wobble against him).  The HUD and frame never move.  It is pixel-quantised in the 320x200 source, so it works through every filter and zoom, and it switches itself off during fast-forward (Shift), menus and cutscenes.  In the web build the display frames (`requestAnimationFrame`) are the clock (#131): a step is begun by the first frame at or past its deadline (the game's schedule and average rate are untouched), so it lasts a whole number of frames known in advance (4, one in about 18 lasts 5, at speed 6), the slide is spread over exactly that many frames, one picture is drawn per frame inside that frame's callback, and the last picture of a step is the one before the next step's first, so there is no short slide, doubled picture or timer-driven present.  The camera's own 2 and 3 cell moves (it re-centres on a turn, a fall, a landing) slide too; only a move of more than 3 cells (a door, a teleport) is left alone.  `--smooth-log` (test only) prints one `SM` line per present and per step to stderr, for measuring it (`packaging/web` pages take it through `callMain`).  In a town the same slide covers the map tiles (8 px a scroll step), each of the three parallax backdrop strips by its own step (4, 8 and 16 px, taken from the change in `back_steps`, so they keep their true relative rates and never tear against each other or the map), the hero (his own screen-column delta) and each NPC (its screen-cell delta, matched by record index); a door, a shop entry or a new town has no history and is not slid, and shops, the status screen and dissolves are drawn plain.  `ZEL_PRESENT_DUMP=dir` writes every presented picture as a PNG, for recording what it does.  Presentation only: `make verify`, the traces and the scenarios never reach it. |
 | W | **wide cavern view** (`key.wide`, `--wide`, `wide=` in the config, a checkbox in the web start screen's Display settings; off by default; #126, `docs/WIDESCREEN.md`): a 384x200 picture, a 16:10 shape (36 columns instead of 28), and Z's zoom-out levels up to 62 x 28 cells.  **It changes the game** (#126 step 5, `docs/WIDESCREEN.md` 8.4): the caverns run a wider ring, 70 columns (`E` = 17 more each side; a map too narrow for that takes the most it can: MP84 11, MP62 16), so everything in the zoom-out 2 picture is simulated (enemies walk, turn and shoot there, lifts move, water and lava animate, shots fly) and the ring's 4 hidden columns each side, where respawns and the ring-edge rules happen, stay off screen as in the original.  Aggro ranges are the original's.  The ring is fixed per map, so W takes effect for the simulation at the next map entry (a door, a cave mouth, a death, a state load; the flash says *FULL WIDTH: NEXT AREA*); until then the view shows the ring it has, the columns past it shaded.  The stone frame keeps its 48 px sides, the strip above is tiled and the HUD panel stays its size, centred.  Z crops to the playfield and HUD and, in this view, goes on to the zoom-out levels (the Z row), T slides the wide picture, and every filter (crt-curved included) and the M map viewer work on it.  Boss rooms, the walk-in, the encounter card, the death dissolve, the status screen, towns, shops and cutscenes keep the original 320x200 frame (the window letterboxes it); MCGA only.  It is never on under `--trace`, `--headless` or `--screenshot` (`--wide --trace` is an error), so `make verify`, the traces and the scenarios run the original ring and are byte-identical; with W off the game is the original. |
-| Esc | **pause** — Esc or Enter resumes, **Q** quits |
+| Esc | **the in-game menu** (#139, see [The in-game menu](#the-in-game-menu-esc)): pauses the game; Esc again or Enter on *Resume* resumes, **Q** quits.  The web page keeps the plain pause (window title / its own HTML settings panel) |
 
 **A / S attack shortcuts** (`autoatk.c`, interactive play only).  The game reads the sword as an
 *edge* (`set_buttons` latches a 0 to 1 transition, fight.bin consumes it at 6E81), so a held sword
@@ -323,7 +323,7 @@ spins on `FF18`/`FF29` with no poll site, so no oracle scenario can reach it.
 | F9 or Backspace | **Speed change**, as in the cavern (A / S do nothing in a town: Up is a door there) |
 | F / F11 / Alt+Enter | toggle fullscreen |
 | Z | zoom: crop the decorative frame (as in the cavern) |
-| Esc | **pause** — Esc or Enter resumes, **Q** quits |
+| Esc | **the in-game menu** (#139, see [The in-game menu](#the-in-game-menu-esc)): pauses the game; Esc again or Enter on *Resume* resumes, **Q** quits.  The web page keeps the plain pause (window title / its own HTML settings panel) |
 
 ### A game controller
 
@@ -337,8 +337,12 @@ changes.
 | A | jump (the same input as Up) |
 | X | sword |
 | Y | magic |
-| Start | the status / inventory screen |
-| Back | pause |
+| Start | **the in-game menu** (pause); in the menu the d-pad moves, A picks, B goes back, Start resumes |
+| Back | the status / inventory screen |
+
+The two used to be the other way round (Start the status screen, Back the pause); #139 swapped the
+defaults so Start opens the menu as on every console.  The web build, which has no in-game menu,
+keeps the old pair, and `pad.menu` / `pad.pause` in `zeliard.ini` rebind either.
 
 ### The status screen (select.bin)
 
@@ -356,6 +360,43 @@ changes.
 | Up / Down | move the red menu cursor (or scroll the list) |
 | Space (or X, Enter) | select / advance the text a page |
 | C (or Alt) | cancel — the same as picking "Go outside" |
+
+### The in-game menu (Esc)
+
+Issue #139 step 1 (`menu.c`, `menu_sdl.c`, `menufont.c`; design in `docs/INGAME_MENU.md`).
+**Esc**, the Android **Back** button, the controller's **Start** and the touch overlay's Esc
+button open a menu over the paused game; it replaces the pause that only showed in the window
+title.  It opens on **Resume**, so Esc then Enter (or Esc twice) still resumes, and **Q** still
+quits while it is up.  Pages:
+
+| page | rows |
+|---|---|
+| (main) | Resume · Save state › · Load state › · Display › · Audio › · Game › · Controls › · Map · Quit › |
+| Save state / Load state | Quick save (load) and slots 1-9, each with its time or *empty*; the same files as Ctrl+. / Ctrl+1-9 and Ctrl+\ / Alt+1-9.  Picking one resumes and the save / load runs at the end of that frame, as the keys do; empty slots, and anywhere the keys would be refused (a shop, the status screen, a dialogue), are dimmed |
+| Display | Filter (F3), Zoom (Z: on / off, or the four levels in the wide view), Widescreen (W), Smooth scrolling (T), Aspect (4:3 / 1:1, live), Fullscreen (F11, desktop only), Video driver (*next start*) |
+| Audio | Music (F1), Sound effects (F2), Sound device (AdLib / PC speaker / Tandy, *next start*) |
+| Game | Speed 0-9 (the F9 digit, live and, like F9, not saved), and the attack shortcuts |
+| Controls | desktop: every action and its keys, generated from the live binding table (so a `key.*` rebinding shows); mobile: on-screen controls Auto / On / Off, size, opacity |
+| Map | the M viewer (caverns only) |
+| Quit | *Quit the game?* — *No, keep playing* first, then *Yes, quit* |
+
+Every row calls the function its hotkey calls, so a change applies at once and is remembered in
+`zeliard.ini` exactly as the hotkey's is (at exit); the menu's own additions are `touch=auto|on|off`
+plus `touch.size` / `touch.opacity` when changed there, and a video driver or sound device picked for
+the next start.  Two layouts, `--menu-layout desktop|mobile` (Android defaults to mobile):
+
+* **desktop**: a compact centred panel, the hotkey next to each row, ◂ value ▸ choices; arrows /
+  Enter / Esc, Home / End / PgUp / PgDn, mouse hover and click (right click = back, wheel scrolls);
+* **mobile**: touch first, in the navy / gold / teal of the shipped Zeliard apps: big pill rows, a
+  round back button, switches, arrow buttons and draggable sliders, a page that scrolls under a
+  finger; anchored low in portrait (the paused picture stays in view above it), a capped column in
+  landscape.  The touch overlay is hidden while it is up.
+
+The text is the public-domain X11 8x13 bold font (`menufont.c`, generated by
+`tools/gen_menufont.py`), drawn from a texture atlas at an integer scale.  Presentation and input
+only: the engine never sees it, and it cannot open under `--trace`, `--headless` or the harness.
+**The web build has no in-game menu** (compiled out with `__EMSCRIPTEN__`): Esc keeps the plain
+pause there and the page's HTML settings panel stays.
 
 ### Save states (anywhere the game is not in a menu)
 
@@ -867,6 +908,10 @@ scroll_row 61).  The map header's own start (26,16) is a different entry; use
   zoom removes the frame and enlarges the picture by about 10%, without ever cutting a playfield
   row or the HUD.  `test_present` checks the rectangle, the view and, through every filter, that no
   frame pixel reaches the window.
+* `menu.c` / `menu.h`, `menu_sdl.c` / `menu_sdl.h`, `menufont.c` / `menufont.h` — **the in-game
+  menu** (#139 step 1, [above](#the-in-game-menu-esc)): the page tree, navigation and layout in pure C
+  (tested in `test_config.c`), the SDL drawing / keyboard / controller / mouse / finger half, and the
+  lower-case bitmap font.  Bound to the port through a `MenuHost` in `main.c` whose setters are the hotkeys' own.
 * `touch.c` / `touch.h` — **on-screen touch controls** (#54 step 1), drawn by the port
   itself over the presented frame (after `present.c`, with SDL_Render primitives) so the
   same code serves desktop touchscreens, Android and mobile web.  Layout, relative to
@@ -875,7 +920,7 @@ scroll_row 61).  The map header's own start (26,16) is a different entry; use
   **Sword** and **Magic** bottom-right, a **Combo** button above Sword (holds Up+Down and
   pulses Sword at about 10 Hz — the DOSBox-X attack-keys behaviour, so the stick is
   free to steer), a top row of **1-9 / Y / N** for the game's prompts, and a second row
-  with **Esc** (pause), **Items** (Enter), quick **Save** and **Load** (#52).  Each
+  with **Esc** (pause; the in-game menu, #139), **Items** (Enter), quick **Save** and **Load** (#52).  Each
   finger is bound to the control it started on (SDL_FINGERDOWN/MOTION/UP), so thumbs
   are independent and a slide off a button does not release it.  The result is direction
   bits, the sword/magic bits, the held menu bit and one-shot events, fed into the same
@@ -1156,7 +1201,7 @@ scroll_row 61).  The map header's own start (26,16) is a different entry; use
     music, preemption, a score change mid-effect, AX=3 pause, F1, the `FF24` fade) and
     all 65 `SNDJR` effects on their own match those hashes.  When python3 with Unicorn
     is installed (`ZEL_PYTHON=...`) the oracle is also run live from the test.
-* `test_config.c` — 76 assertions over the settings file (#42, the smooth modes #138) and the attack-shortcut pulse machine: the sentinels
+* `test_config.c` — 136 assertions over the settings file (#42, the smooth modes #138, the `touch=` key #139), the attack-shortcut pulse machine and the in-game menu's model, layout and font (#139: navigation, wrapping choices, sliders, disabled rows, the confirm page, the desktop and mobile rows and layouts, hit-testing): the sentinels
   `config_init` leaves, a full `key=value` parse, the lines it ignores (junk, a
   bare `=`, an unknown key, a bad boolean) and the whitespace/CRLF trimming, the
   `on`/`off`/`true`/`no` spellings, a lossless render+parse round trip, the atomic
@@ -1197,7 +1242,7 @@ Actions (default keys; controller defaults in brackets):
 * `up` Up (d-pad up, A) — Z used to be a second jump key; it is the zoom key now
 * `sword` Space, X (+ Left/Right Ctrl in the cavern) (X) — Space is the original's fire key · `magic` cavern C, Left/Right Alt;
   town the same
-* `menu` Return, Keypad Enter: the status screen (Start) · `pause` Escape (Back)
+* `menu` Return, Keypad Enter: the status screen (Back; Start on the web) · `pause` Escape: the in-game menu (Start; Back on the web)
 * `music` F1 · `sfx` F2 · `filter` F3 · `restore` F7, \ · `speed` F9, Backspace · `combo` A, held (Up+Down and a pulsing sword) · `autofire` S, held (a pulsing sword; held steady with Down) · `map` M · `fullscreen` F, F11 · `zoom` Z · `smooth` T · `wide` W · `screenshot` F12
 * `turbo` Left/Right Shift, held (controller: right shoulder): fast-forward, see [Fast-forward](#fast-forward-turbo)
 * `quicksave` Ctrl+. · `quickload` Ctrl+\ · `save1`..`save9` Ctrl+1..9 · `load1`..`load9` Alt+1..9
@@ -3498,6 +3543,6 @@ TODO: a stable release-signing key (the emulated APKs' secrets are not reused).
   A folder/zip picker (Storage Access Framework) is a later step.
 * **Lifecycle** (`#ifdef __ANDROID__` in `main.c`'s event pump, engine untouched):
   going to the background pauses the game and quick-saves (#52); coming back
-  resumes it.  The Back button pauses instead of closing the app.
+  resumes it.  The Back button opens the in-game menu (#139, the mobile layout) instead of closing the app.
 * The touch overlay (#54) is in its `auto` mode: it shows on the first touch.
 * Not verified on a device or emulator yet.

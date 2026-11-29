@@ -76,6 +76,8 @@ int input_pad_event_match(const Input *in, int act, int button);
 int input_event_match(const Input *in, int act, const SDL_KeyboardEvent *k);
 /* The action's display name ("sword", "save3", …), for messages. */
 const char *input_action_name(int act);
+/* The keys bound to `act` as text ("Ctrl+.", "F3, V"), for the menu's key reference (#139). */
+void input_describe(const Input *in, int act, int town, char *out, size_t n);
 
 #endif /* HAVE_SDL */
 #endif /* ZEL_INPUT_H */

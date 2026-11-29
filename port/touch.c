@@ -249,6 +249,27 @@ void touch_set_dialog(Touch *t, int on)
 int touch_visible(const Touch *t) { return t->visible && t->mode != TOUCH_OFF; }
 
 static void release_all(Touch *t) { memset(t->f, 0, sizeof t->f); }
+void touch_release(Touch *t) { release_all(t); }
+
+/* #139: the in-game menu's Controls rows.  The mode applies at once (On shows the
+ * overlay, Off hides it, Auto keeps what is shown until the next keyboard use);
+ * size re-lays the controls out round the same picture. */
+void touch_set_mode(Touch *t, int mode)
+{
+    if (mode < TOUCH_AUTO || mode > TOUCH_OFF || mode == t->mode) return;
+    t->mode = mode;
+    if (mode == TOUCH_ON) t->visible = 1;
+    if (mode == TOUCH_OFF) { t->visible = 0; release_all(t); }
+}
+void touch_set_size(Touch *t, int size_pct)
+{
+    t->size = clampi(size_pct, TOUCH_SIZE_MIN, TOUCH_SIZE_MAX);
+    const TouchLayout *L = &t->L;
+    touch_layout_in(&t->L, L->win_w, L->win_h, t->size, L->cx, L->cy, L->cw, L->ch);
+    relabel(t);
+}
+void touch_set_opacity(Touch *t, int opacity_pct) { t->opacity = clampi(opacity_pct, TOUCH_OPACITY_MIN, TOUCH_OPACITY_MAX); }
+const char *touch_mode_name(int mode) { return mode == TOUCH_ON ? "on" : mode == TOUCH_OFF ? "off" : "auto"; }
 
 static TouchFinger *find(Touch *t, long long id)
 {

@@ -54,6 +54,11 @@ int  statekeys_path(const StateKeys *k, int slot, char *out, size_t n);
  * or when the queue is full. */
 void statekeys_request(StateKeys *k, const Shell *s, int kind, int slot);
 
+/* Would a request be refused right now (a shop, the status screen, a dialogue
+ * box or the Tear cutscene owns the loop)?  The in-game menu (#139) dims its
+ * save / load rows on it. */
+int  statekeys_blocked(const Shell *s);
+
 /* Queue the next request for the harness/key path without the overlay check,
  * used by --state-inject (the boundary is known to be a plain frame). */
 void statekeys_queue(StateKeys *k, int kind, int slot);
