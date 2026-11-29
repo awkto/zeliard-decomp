@@ -213,7 +213,7 @@ typedef struct {
     SmoothVsync vs;                     /* web: the display frames' period, from the page's requestAnimationFrame times */
     double sm_ts0, sm_drawn_ts;         /* the display frame the step's first picture went out with / the last picture's */
     int sm_frames;                      /* display frames the step lasts (0 = not worked out yet) */
-    int turbo, turbo_n, force_draw;     /* host fast-forward (hold ACT_TURBO): shorter frame wait, most presents skipped, music and effects ticked TURBO_MULT times faster */
+    int turbo, turbo_n, force_draw, clock_reset;     /* host fast-forward (hold ACT_TURBO): shorter frame wait, most presents skipped, music and effects ticked TURBO_MULT times faster */
     int live_script;                    /* ZEL_LIVE_SCRIPT (test hook, #138): a->script feeds a windowed cavern run */
     int yield_test;                     /* web only: --yield-test yields to the browser at every present, even headless (ASYNCIFY coverage under node) */
 } App;
@@ -277,7 +277,7 @@ static void turbo_poll(App *a)
         on = input_key_down(&a->in, ACT_TURBO, 0, k, 0) || input_pad_down(&a->in, ACT_TURBO, a->pad)
           || touch_turbo_held(&a->touch);
     }
-    if (on != a->turbo) { a->turbo = on; a->turbo_n = 0; audio_set_turbo(on ? TURBO_MULT : 1); }
+    if (on != a->turbo) { a->turbo = on; a->turbo_n = 0; a->clock_reset = 1; audio_set_turbo(on ? TURBO_MULT : 1); }
 }
 /* true when this frame's picture is not to be drawn */
 static int turbo_skip(App *a)
@@ -1702,18 +1702,23 @@ static void frame_wait_to(App *a, Game *g, Uint64 *next, Uint64 *stop)
 #endif
 }
 
-/* The start of the frame's clock: where the previous frame's deadline left it (or now, after a stall). */
-static Uint64 frame_clock_base(const Uint64 *next)
+/* The start of the frame's clock: where the previous frame's deadline left it (or now, after a stall).  Fast-forward
+ * keeps no debt: a device that cannot run TURBO_MULT times as fast just runs as fast as it can, and the clock
+ * restarts when the hold begins or ends -- a second of fast-forward frames still owed when it ends used to be paid
+ * back at normal speed afterwards, so the game ran up to a second behind the keys. */
+static Uint64 frame_clock_base(App *a, const Uint64 *next)
 {
     Uint64 freq = SDL_GetPerformanceFrequency(), now = SDL_GetPerformanceCounter();
-    return (*next == 0 || now > *next + freq) ? now : *next;
+    int reset = a->clock_reset;
+    a->clock_reset = 0;
+    return (*next == 0 || reset || now > *next + (a->turbo ? 0 : freq)) ? now : *next;
 }
 
 /* Wait out one frame (4*speed ticks), pumping events. */
 static void frame_wait(App *a, Game *g, Uint64 *next)
 {
     Uint64 freq = SDL_GetPerformanceFrequency();
-    *next = frame_clock_base(next);
+    *next = frame_clock_base(a, next);
     *next += (Uint64)(frame_period_ms(a, a->frame_ms) / 1000.0 * (double)freq);
     frame_wait_to(a, g, next, next);
 }
@@ -2914,7 +2919,7 @@ static void present(Game *g)
     if (mid_wanted(g) && !a->turbo && !a->paused && !turbo_skip(a)) {
         /* the first half of the frame: the swing's first step (712D), see mid_wanted */
         Uint64 freq = SDL_GetPerformanceFrequency(), period = (Uint64)(frame_period_ms(a, a->frame_ms) / 1000.0 * (double)freq);
-        Uint64 base = frame_clock_base(&next), full = base + period, stop = base + period / 2;
+        Uint64 base = frame_clock_base(a, &next), full = base + period, stop = base + period / 2;
         g->mid_pic = 1;
         cavern_draw(a, g, slide ? &so : NULL);
         frame_wait_to(a, g, &full, &stop);
