@@ -118,8 +118,15 @@ static void default_pad(PadBind *b, int act)
     case ACT_DOWN:  pb_set(b, SDL_CONTROLLER_BUTTON_DPAD_DOWN, -1); return;
     case ACT_SWORD: pb_set(b, SDL_CONTROLLER_BUTTON_X, -1); return;
     case ACT_MAGIC: pb_set(b, SDL_CONTROLLER_BUTTON_Y, -1); return;
+#ifndef __EMSCRIPTEN__
+    /* #139: Start opens the in-game menu (the pause), as on every console; the status screen
+     * moves to Back.  The web page has no in-game menu and keeps the old pair. */
+    case ACT_MENU:  pb_set(b, SDL_CONTROLLER_BUTTON_BACK, -1); return;
+    case ACT_PAUSE: pb_set(b, SDL_CONTROLLER_BUTTON_START, -1); return;
+#else
     case ACT_MENU:  pb_set(b, SDL_CONTROLLER_BUTTON_START, -1); return;
     case ACT_PAUSE: pb_set(b, SDL_CONTROLLER_BUTTON_BACK, -1); return;
+#endif
     case ACT_TURBO: pb_set(b, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, -1); return;
     default: b->n = 0; return;
     }
@@ -285,6 +292,28 @@ int input_event_match(const Input *in, int act, const SDL_KeyboardEvent *k)
             return 1;
     }
     return 0;
+}
+
+/* "Ctrl+." / "F3, V": the action's keys as a player reads them (the menu's key
+ * reference, #139).  Generated from the live table, so a rebinding shows. */
+void input_describe(const Input *in, int act, int town, char *out, size_t n)
+{
+    if (n == 0) return;
+    out[0] = 0;
+    if (act < 0 || act >= ACT_COUNT) return;
+    const KeyBind *b = town ? &in->town[act] : &in->cav[act];
+    size_t len = 0;
+    for (int i = 0; i < b->n; i++) {
+        const char *nm = SDL_GetScancodeName(b->sc[i]);
+        if (!nm || !*nm) continue;
+        if (strstr(nm, "Keypad")) continue;                 /* the keypad twins of the slot keys: the main row says it */
+        char one[64];
+        snprintf(one, sizeof one, "%s%s%s%s", (b->mod[i] & KMOD_CTRL) ? "Ctrl+" : "", (b->mod[i] & KMOD_ALT) ? "Alt+" : "",
+                 (b->mod[i] & KMOD_SHIFT) ? "Shift+" : "", nm);
+        int w = snprintf(out + len, n - len, "%s%s", len ? ", " : "", one);
+        if (w < 0 || (size_t)w >= n - len) { out[len] = 0; break; }
+        len += (size_t)w;
+    }
 }
 
 #endif /* HAVE_SDL */

@@ -40,6 +40,14 @@
 #include "input.h"
 #endif
 #include "touch.h"
+#include "menu.h"
+/* #139: the in-game menu (Esc / Android Back / pad Start).  Every SDL build but the web
+ * page, which keeps its HTML settings panel and the plain Esc pause. */
+#if defined(HAVE_SDL) && !defined(__EMSCRIPTEN__)
+#define ZEL_MENU 1
+#include "menu_sdl.h"
+#include <sys/stat.h>                   /* the save slots' times */
+#endif
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
 #endif
@@ -164,7 +172,16 @@ typedef struct {
     Uint32   mv_note_until;             /* "No map in town" shows until this SDL tick */
     int      pf_zoom;                   /* ...and what the last present_frame did, for the viewer's redraw */
     int      pf_w, pf_h;                /* the last picture size present_frame drew, so the viewer can redraw under itself */
+#ifdef ZEL_MENU
+    MenuUI   menu;                      /* #139: the in-game menu; up exactly while paused by Esc / Back / Start */
+    MenuHost menu_host;
+    Game    *menu_g;                    /* the game the menu acts on (save / load / map); NULL in a cutscene */
 #endif
+#endif
+    int      menu_layout;               /* --menu-layout: MENU_LAYOUT_MOBILE on Android, else desktop */
+    int      touch_cfg;                 /* #139: the menu changed the touch settings: write them to zeliard.ini */
+    int      audio_cur;                 /* the sound device this run uses (the menu shows it) */
+    int      video_next, audio_next;    /* #139: a driver / sound device picked in the menu for the next start (-1 = unchanged) */
     int      zoom;                      /* Z: the zoom level (render.h ZOOM_*): 1 crops the decorative border (present.h); 2, 3 are the wide view's zoom-out levels (#126) */
     int      zoomable;                  /* the picture about to be presented has the stone frame (cavern, town, shops, status) */
     /* #127 smooth scrolling (opt-in, presentation only): sm is the step history, sm_ofs the offsets
@@ -865,22 +882,68 @@ static void wide_toggle(App *a)
 /* Z: outside the wide view the crop of the decorative border, on / off.  In it the zoom levels, cropped ->
  * normal -> zoom-out 1 -> zoom-out 2 -> cropped (render.h): the level is the `zoom=` setting.  A level
  * left over from wide mode (2, 3) shows as "off" outside it. */
-static void zoom_key(App *a)
+static void zoom_set(App *a, int level)
 {
     if (a->wide && a->video == VID_MCGA) {
-        static const int next[ZOOM_LEVELS] = { [ZOOM_NORMAL] = ZOOM_OUT1, [ZOOM_CROP] = ZOOM_NORMAL, [ZOOM_OUT1] = ZOOM_OUT2, [ZOOM_OUT2] = ZOOM_CROP };
-        a->zoom = next[a->zoom & 3];
+        a->zoom = level & 3;
         a->wide_dirty = 1;
         fprintf(stderr, "[video] zoom: %d (%s)\n", a->zoom, render_zoom_name(a->zoom, 1));
         statekeys_osd(&a->sk, "ZOOM: %s", render_zoom_name(a->zoom, 1));
         window_follow_view(a);
     } else {
-        a->zoom = a->zoom == ZOOM_CROP ? ZOOM_NORMAL : ZOOM_CROP;
+        a->zoom = level == ZOOM_CROP ? ZOOM_CROP : ZOOM_NORMAL;
         fprintf(stderr, "[video] zoom: %s\n", a->zoom ? "on" : "off");
         statekeys_osd(&a->sk, "ZOOM %s", render_zoom_name(a->zoom, 0));
     }
     PREFS_CHANGED(a);
 }
+static void zoom_key(App *a)
+{
+    if (a->wide && a->video == VID_MCGA) {
+        static const int next[ZOOM_LEVELS] = { [ZOOM_NORMAL] = ZOOM_OUT1, [ZOOM_CROP] = ZOOM_NORMAL, [ZOOM_OUT1] = ZOOM_OUT2, [ZOOM_OUT2] = ZOOM_CROP };
+        zoom_set(a, next[a->zoom & 3]);
+    } else zoom_set(a, a->zoom == ZOOM_CROP ? ZOOM_NORMAL : ZOOM_CROP);
+}
+
+/* F3 / V: the display filter (the key cycles it: integer -> sharp-bilinear -> smooth -> scanlines ->
+ * soft-scanlines -> crt -> crt-curved); the menu (#139) sets it directly */
+static void filter_set(App *a, int f)
+{
+    a->filter = ((f % FILTER_COUNT) + FILTER_COUNT) % FILTER_COUNT;
+    fprintf(stderr, "[video] filter: %s\n", present_filter_name(a->filter));
+    {   /* the on-screen confirmation names it (the OSD font is upper case) */
+        char nm[24];
+        snprintf(nm, sizeof nm, "%s", present_filter_name(a->filter));
+        for (char *q = nm; *q; q++) if (*q >= 'a' && *q <= 'z') *q -= 32;
+        statekeys_osd(&a->sk, "FILTER: %s", nm);
+    }
+    PREFS_CHANGED(a);
+}
+
+/* T: the smooth scrolling mode (off -> camera -> full -> soft -> off, #138) */
+static void smooth_set(App *a, int mode)
+{
+    a->smooth = mode;
+    a->sm_live = 0; smooth_reset(&a->sm); smooth_town_reset(&a->tsm);
+    fprintf(stderr, "[video] smooth scrolling: %s\n", smooth_mode_name(a->smooth));
+    statekeys_osd(&a->sk, "SMOOTH: %s", smooth_mode_name(a->smooth));
+    PREFS_CHANGED(a);
+}
+
+/* F1 / F2 (STICK's own hotkeys): music and sound effects on / off */
+static void music_set(App *a, int on) { music_on = on != 0; audio_music_enable(music_on); PREFS_CHANGED(a); }
+static void sfx_set(App *a, int on)   { sfx_on = on != 0; audio_sfx_enable(sfx_on); PREFS_CHANGED(a); }
+
+#ifdef ZEL_MENU
+/* the pixel aspect (--aspect 4:3 / 1:1): presentation only, so it applies live (#139) */
+static void aspect_set(App *a, int square)
+{
+    a->square = square != 0;
+    fprintf(stderr, "[video] aspect: %s\n", a->square ? "1:1" : "4:3");
+    statekeys_osd(&a->sk, "ASPECT %s", a->square ? "1:1" : "4:3");
+    window_follow_view(a);
+}
+#endif
 
 static void present_frame(App *a, int sw, int sh)
 {
@@ -912,6 +975,10 @@ static void present_frame(App *a, int sw, int sh)
         fprintf(stderr, "[video] present: %s\n", SDL_GetError());
     osd_draw(a);
     mv_draw(a);                              /* the M-key map viewer / the town note */
+#ifdef ZEL_MENU
+    if (menu_ui_open(&a->menu)) menu_ui_draw(&a->menu, &a->menu_host, a->ren);   /* #139: the menu owns the screen and the fingers */
+    else
+#endif
     touch_draw(&a->touch, a->ren);           /* #54: over the frame, after the filter */
 #ifndef __EMSCRIPTEN__
     present_dump(a);
@@ -958,6 +1025,221 @@ static void pad_closed(App *a, SDL_JoystickID id)
     if (j && SDL_JoystickInstanceID(j) == id) { SDL_GameControllerClose(a->pad); a->pad = NULL; }
 }
 
+/* resume from a pause (Esc / Enter / the touch Items button), closing the menu if it is up */
+static void resume_now(App *a)
+{
+#ifdef ZEL_MENU
+    menu_ui_hide(&a->menu);
+#endif
+    a->paused = 0;
+    title_apply(a);
+}
+
+#ifdef ZEL_MENU
+/* ------------------------------------------------------- the in-game menu (#139) */
+/* menu.c owns the pages and the navigation, menu_sdl.c the drawing and the events; this is the
+ * binding to the port's own state.  Every setter below is the one the hotkey calls (filter_set
+ * for F3, zoom_set for Z, smooth_set for T, wide_toggle for W, toggle_fullscreen for F11,
+ * music_set / sfx_set for F1 / F2, speed_apply for the F9 dialog), so a change applies live and
+ * reaches zeliard.ini the same way (written at exit; the web page, which has no menu, writes at
+ * once).  Save / load queue the same statekeys requests as Ctrl / Alt + digit and run when the
+ * game resumes, at the end of the frame, like the keys. */
+static void speed_apply(App *a, int ff33);
+
+static const char *const MENU_ZOOM_WIDE[4] = { "Normal", "Cropped", "Zoom-out 1", "Zoom-out 2" };
+static const char *const MENU_SMOOTH[4] = { "Off", "Camera", "Full", "Soft" };
+static const char *const MENU_VIDEO[VID_COUNT] = { "MCGA / VGA", "CGA", "CGA 2-colour", "EGA", "Hercules", "Tandy" };
+static const char *const MENU_AUDIO[3] = { "AdLib", "PC speaker", "Tandy" };
+static const char *const MENU_TOUCH[3] = { "Auto", "On", "Off" };
+
+static int menu_wide_zoom(const App *a) { return a->wide && a->video == VID_MCGA; }
+
+/* a slot file's time, or 0 when there is none */
+static int menu_slot_time(const App *a, int slot, char *out, size_t n)
+{
+    char path[1100];
+    struct stat st;
+    if (!a->sk.dir_ok || statekeys_path(&a->sk, slot, path, sizeof path) != 0 || stat(path, &st) != 0) return 0;
+    if (out && n) {
+        time_t t = st.st_mtime;
+        struct tm *tm = localtime(&t);
+        if (tm) strftime(out, n, "%d %b %H:%M", tm); else snprintf(out, n, "saved");
+    }
+    return 1;
+}
+
+static int mh_get(void *ctx, int id, int arg)
+{
+    App *a = ctx;
+    (void)arg;
+    switch (id) {
+    case MI_FILTER:        return a->filter;
+    case MI_VIDEO:         return a->video_next >= 0 ? a->video_next : a->video;
+    case MI_ASPECT:        return a->square;
+    case MI_ZOOM:          return menu_wide_zoom(a) ? (a->zoom & 3) : a->zoom == ZOOM_CROP;
+    case MI_WIDE:          return a->wide;
+    case MI_SMOOTH:        return a->smooth;
+    case MI_FULLSCREEN:    return a->fullscreen;
+    case MI_MUSIC:         return music_on;
+    case MI_SFX:           return sfx_on;
+    case MI_AUDIO_DEV:     return a->audio_next >= 0 ? a->audio_next : a->audio_cur;
+    case MI_SPEED:         return 10 - a->speed;              /* the F9 digit: 9 fastest (FF33 1), 0 slowest (FF33 10) */
+    case MI_TOUCH_MODE:    return a->touch.mode;
+    case MI_TOUCH_SIZE:    return a->touch.size;
+    case MI_TOUCH_OPACITY: return a->touch.opacity;
+    default:               return 0;
+    }
+}
+
+static void mh_set(void *ctx, int id, int arg, int v)
+{
+    App *a = ctx;
+    (void)arg;
+    switch (id) {
+    case MI_FILTER:     filter_set(a, v); break;
+    case MI_ZOOM:       zoom_set(a, menu_wide_zoom(a) ? v : (v ? ZOOM_CROP : ZOOM_NORMAL)); break;
+    case MI_WIDE:       if ((v != 0) != (a->wide != 0)) wide_toggle(a); break;
+    case MI_SMOOTH:     smooth_set(a, v); break;
+    case MI_FULLSCREEN: if ((v != 0) != (a->fullscreen != 0)) toggle_fullscreen(a); break;
+    case MI_ASPECT:     aspect_set(a, v); break;
+    case MI_VIDEO:      a->video_next = v == a->video ? -1 : v;            /* the driver is chosen at start-up */
+                        statekeys_osd(&a->sk, "VIDEO: %s AT NEXT START", video_mode_name(v)); break;
+    case MI_MUSIC:      music_set(a, v); break;
+    case MI_SFX:        sfx_set(a, v); break;
+    case MI_AUDIO_DEV:  a->audio_next = v == a->audio_cur ? -1 : v; break;
+    case MI_SPEED:      speed_apply(a, 10 - v); break;
+    case MI_TOUCH_MODE: touch_set_mode(&a->touch, v); a->touch_cfg = 1; break;
+    case MI_TOUCH_SIZE: touch_set_size(&a->touch, v); a->touch_cfg = 1; break;
+    case MI_TOUCH_OPACITY: touch_set_opacity(&a->touch, v); a->touch_cfg = 1; break;
+    default: break;
+    }
+}
+
+static int mh_count(void *ctx, int id)
+{
+    App *a = ctx;
+    switch (id) {
+    case MI_FILTER:    return FILTER_COUNT;
+    case MI_VIDEO:     return VID_COUNT;
+    case MI_ZOOM:      return menu_wide_zoom(a) ? ZOOM_LEVELS : 2;
+    case MI_SMOOTH:    return SMOOTH_MODES;
+    case MI_AUDIO_DEV: return 3;
+    default:           return 0;
+    }
+}
+
+static void mh_text(void *ctx, int id, int arg, int v, char *out, size_t n)
+{
+    App *a = ctx;
+    switch (id) {
+    case MI_FILTER: {
+        snprintf(out, n, "%s", present_filter_name(v));
+        if (out[0] >= 'a' && out[0] <= 'z') out[0] -= 32;
+        break;
+    }
+    case MI_VIDEO:      snprintf(out, n, "%s%s", v >= 0 && v < VID_COUNT ? MENU_VIDEO[v] : "?", v != a->video ? " (next start)" : ""); break;
+    case MI_ASPECT:     snprintf(out, n, "%s", v ? "1:1 square" : "4:3"); break;
+    case MI_ZOOM:       snprintf(out, n, "%s", menu_wide_zoom(a) ? MENU_ZOOM_WIDE[v & 3] : v ? "Cropped" : "Off"); break;
+    case MI_SMOOTH:     snprintf(out, n, "%s", MENU_SMOOTH[v & 3]); break;
+    case MI_AUDIO_DEV:  snprintf(out, n, "%s%s", v >= 0 && v < 3 ? MENU_AUDIO[v] : "?", v != a->audio_cur ? " (next start)" : ""); break;
+    case MI_SPEED:      snprintf(out, n, "%d%s", v, v == 10 - SPEED_DEFAULT ? " (default)" : ""); break;
+    case MI_TOUCH_MODE: snprintf(out, n, "%s", MENU_TOUCH[v >= 0 && v < 3 ? v : 0]); break;
+    case MI_TOUCH_SIZE: case MI_TOUCH_OPACITY: snprintf(out, n, "%d%%", v); break;
+    case MI_SAVE_SLOT: case MI_LOAD_SLOT:
+        if (!menu_slot_time(a, arg, out, n)) snprintf(out, n, "empty");
+        break;
+    case MI_MAP:        if (a->scene != 1) snprintf(out, n, "%s", "caverns only"); break;
+    default: break;
+    }
+}
+
+static int mh_enabled(void *ctx, int id, int arg)
+{
+    App *a = ctx;
+    switch (id) {
+    case MI_SAVE_SLOT: return a->menu_g && a->sk.dir_ok && !statekeys_blocked(&a->sh);
+    case MI_LOAD_SLOT: return a->menu_g && a->sk.dir_ok && !statekeys_blocked(&a->sh) && menu_slot_time(a, arg, NULL, 0);
+    case MI_MAP:       return a->menu_g && a->scene == 1;
+    case MI_WIDE:      return a->video == VID_MCGA;
+    default:           return 1;
+    }
+}
+
+static int mh_act(void *ctx, int id, int arg)
+{
+    App *a = ctx;
+    switch (id) {
+    case MI_SAVE_SLOT: statekeys_request(&a->sk, &a->sh, STATE_REQ_SAVE, arg); return 1;
+    case MI_LOAD_SLOT: statekeys_request(&a->sk, &a->sh, STATE_REQ_LOAD, arg); return 1;
+    case MI_MAP:       a->paused = 0; mv_toggle(a, a->menu_g); return 1;
+    case MI_QUIT:      a->quit = 1; return 1;
+    default:           return 0;
+    }
+}
+
+/* the Controls page on the desktop: every action and its keys, from the live binding table */
+static int mh_info(void *ctx, int id, int i, char *label, size_t ln, char *value, size_t vn)
+{
+    static const struct { const char *label; int act; } K[] = {
+        { "Walk left / right", -2 }, { "Jump, climb, door", ACT_UP }, { "Crouch, climb down", ACT_DOWN },
+        { "Sword", ACT_SWORD }, { "Magic", ACT_MAGIC }, { "Status screen", ACT_MENU }, { "Menu (pause)", ACT_PAUSE },
+        { "Combo attack (hold)", ACT_COMBO }, { "Auto-fire (hold)", ACT_AUTOFIRE }, { "Fast-forward (hold)", ACT_TURBO },
+        { "Map", ACT_MAP }, { "Display filter", ACT_FILTER }, { "Zoom", ACT_ZOOM }, { "Widescreen", ACT_WIDE },
+        { "Smooth scrolling", ACT_SMOOTH }, { "Fullscreen", ACT_FULLSCREEN }, { "Music on / off", ACT_MUSIC },
+        { "Sound effects", ACT_SFX }, { "Quick save", ACT_QUICKSAVE }, { "Quick load", ACT_QUICKLOAD },
+        { "Save slot 1-9", -3 }, { "Load slot 1-9", -4 }, { "Restore game", ACT_RESTORE }, { "Speed", ACT_SPEED },
+        { "Screenshot", ACT_SCREENSHOT },
+    };
+    App *a = ctx;
+    if (id != MI_KEYS || i < 0 || i >= (int)(sizeof K / sizeof K[0])) return 0;
+    snprintf(label, ln, "%s", K[i].label);
+    char l[64], r[64];
+    switch (K[i].act) {
+    case -2: input_describe(&a->in, ACT_LEFT, 0, l, sizeof l); input_describe(&a->in, ACT_RIGHT, 0, r, sizeof r);
+             snprintf(value, vn, "%s / %s", l, r); break;
+    case -3: input_describe(&a->in, ACT_SAVE1, 0, l, sizeof l); snprintf(value, vn, "%s .. 9", l); break;
+    case -4: input_describe(&a->in, ACT_LOAD1, 0, l, sizeof l); snprintf(value, vn, "%s .. 9", l); break;
+    default: input_describe(&a->in, K[i].act, 0, value, vn); break;
+    }
+    if (!value[0]) snprintf(value, vn, "(none)");
+    return 1;
+}
+
+static void menu_setup(App *a)
+{
+    menu_ui_init(&a->menu, a->menu_layout);
+    MenuHost h = { a, mh_get, mh_set, mh_act, mh_count, mh_text, mh_enabled, mh_info };
+    a->menu_host = h;
+}
+
+/* Esc / Back / pad Start: open the menu (= pause), or close it (= resume) */
+static void menu_toggle(App *a)
+{
+    if (a->paused) { menu_ui_hide(&a->menu); a->paused = 0; }
+    else { a->paused = 1; touch_release(&a->touch); menu_ui_show(&a->menu, &a->menu_host); }
+    title_apply(a);
+}
+
+/* An event while the menu is up; returns 1 when the menu took it. */
+static int menu_event(App *a, Game *g, const SDL_Event *e)
+{
+    a->menu_g = g;
+    if (!menu_ui_open(&a->menu)) return 0;
+    if (e->type == SDL_KEYDOWN && !(e->key.keysym.sym == SDLK_ESCAPE || e->key.keysym.sym == SDLK_AC_BACK)
+        && input_event_match(&a->in, ACT_PAUSE, &e->key) && !e->key.repeat) {
+        menu_toggle(a);                                  /* a rebound pause key closes it too */
+        return 1;
+    }
+    int r = menu_ui_event(&a->menu, &a->menu_host, e, a->win, a->ren);
+    if (r < 0) return 0;
+    if (r == MR_CLOSE) {                                 /* Resume, or an action that resumes (save, load, map, quit) */
+        if (!a->mv_open) a->paused = 0;
+        title_apply(a);
+    }
+    return 1;
+}
+#endif
+
 /* One event pump for both engines.  Returns with a->quit set if the window was
  * closed or the pause screen was answered "quit". */
 static void pump_events(App *a, Game *g)
@@ -974,6 +1256,9 @@ static void pump_events(App *a, Game *g)
     }
 #endif
     while (SDL_PollEvent(&e)) {
+#ifdef ZEL_MENU
+        if (menu_event(a, g, &e)) continue;              /* #139: the menu is up and took it */
+#endif
         switch (e.type) {
         case SDL_QUIT: a->quit = 1; break;
 #ifdef __ANDROID__
@@ -1002,7 +1287,11 @@ static void pump_events(App *a, Game *g)
         case SDL_CONTROLLERBUTTONDOWN:
             touch_note_other_input(&a->touch);
             if (a->mv_open && input_pad_event_match(&a->in, ACT_PAUSE, e.cbutton.button)) mv_close(a);
+#ifdef ZEL_MENU
+            else if (input_pad_event_match(&a->in, ACT_PAUSE, e.cbutton.button)) a->esc_edge = 1;   /* Start: the menu (#139) */
+#else
             else if (input_pad_event_match(&a->in, ACT_PAUSE, e.cbutton.button)) { a->paused = !a->paused; title_apply(a); }
+#endif
             break;
         case SDL_KEYDOWN:
 #ifdef __ANDROID__
@@ -1029,35 +1318,19 @@ static void pump_events(App *a, Game *g)
             else if (e.key.keysym.sym == SDLK_q) { if (a->paused) a->quit = 1; }
             else if (input_event_match(&a->in, ACT_FULLSCREEN, &e.key)) toggle_fullscreen(a);
             /* the filter key cycles the display filter: integer -> sharp-bilinear -> smooth -> scanlines -> soft-scanlines -> crt -> crt-curved */
-            else if (input_event_match(&a->in, ACT_FILTER, &e.key)) {
-                a->filter = (a->filter + 1) % FILTER_COUNT;
-                fprintf(stderr, "[video] filter: %s\n", present_filter_name(a->filter));
-                {   /* the on-screen confirmation names it (the OSD font is upper case) */
-                    char nm[24];
-                    snprintf(nm, sizeof nm, "%s", present_filter_name(a->filter));
-                    for (char *q = nm; *q; q++) if (*q >= 'a' && *q <= 'z') *q -= 32;
-                    statekeys_osd(&a->sk, "FILTER: %s", nm);
-                }
-                PREFS_CHANGED(a);
-            }
+            else if (input_event_match(&a->in, ACT_FILTER, &e.key)) filter_set(a, a->filter + 1);
             else if (input_event_match(&a->in, ACT_ZOOM, &e.key)) {
                 if (!e.key.repeat) zoom_key(a);
             }
             else if (input_event_match(&a->in, ACT_SMOOTH, &e.key)) {
-                if (!e.key.repeat) {
-                    a->smooth = smooth_mode_next(a->smooth);      /* off -> camera -> full -> soft -> off (#138) */
-                    a->sm_live = 0; smooth_reset(&a->sm); smooth_town_reset(&a->tsm);
-                    fprintf(stderr, "[video] smooth scrolling: %s\n", smooth_mode_name(a->smooth));
-                    statekeys_osd(&a->sk, "SMOOTH: %s", smooth_mode_name(a->smooth));
-                    PREFS_CHANGED(a);
-                }
+                if (!e.key.repeat) smooth_set(a, smooth_mode_next(a->smooth));      /* off -> camera -> full -> soft -> off (#138) */
             }
             else if (input_event_match(&a->in, ACT_WIDE, &e.key)) {
                 if (!e.key.repeat) wide_toggle(a);
             }
             else if (input_event_match(&a->in, ACT_MENU, &e.key)) {
                 if (e.key.keysym.mod & KMOD_ALT) toggle_fullscreen(a);   /* Alt+Enter */
-                else if (a->paused) { a->paused = 0; title_apply(a); }
+                else if (a->paused) resume_now(a);
             }
             else if (input_event_match(&a->in, ACT_SCREENSHOT, &e.key)) { if (a->shot_path && g) dump_png(a, g); }
             /* #52 step 2: realtime save states, the same keys as the wasm
@@ -1118,7 +1391,7 @@ static void pump_events(App *a, Game *g)
         }
         switch (te.kind) {
         case TEV_ESC:   if (a->mv_open) mv_close(a); else a->esc_edge = 1; break;
-        case TEV_ITEMS: if (a->paused) { a->paused = 0; title_apply(a); } break;
+        case TEV_ITEMS: if (a->paused) resume_now(a); break;
         case TEV_QSAVE: if (g) { statekeys_request(&a->sk, &a->sh, STATE_REQ_SAVE, -1); } break;
         case TEV_QLOAD: if (g) { statekeys_request(&a->sk, &a->sh, STATE_REQ_LOAD, -1); } break;
         case TEV_CHAR:  a->sh.town.last_ascii = (uint8_t)te.ch; break;
@@ -1144,7 +1417,11 @@ static void pump_events(App *a, Game *g)
 static void title_apply(App *a)
 {
     char t[960];
+#ifdef ZEL_MENU
+    snprintf(t, sizeof t, "%s%s", a->paused ? "[PAUSED]  " : "", a->title_base);   /* #139: the menu says the rest */
+#else
     snprintf(t, sizeof t, "%s%s", a->paused ? "[PAUSED - Esc/Enter resume, Q quit]  " : "", a->title_base);
+#endif
     SDL_SetWindowTitle(a->win, t);
 }
 static void title_paused(App *a, const char *base)
@@ -1325,7 +1602,11 @@ static void frame_wait_to(App *a, Game *g, Uint64 *next, Uint64 *stop)
         if (a->bg_flush) { a->bg_flush = 0; break; }   /* let this frame end: the background save runs in frame_done */
 #endif
         if (a->mv_open) a->esc_edge = 0;                 /* Esc closed the viewer; it is not a pause */
+#ifdef ZEL_MENU
+        if (a->esc_edge) { a->esc_edge = 0; menu_toggle(a); }     /* #139: Esc / Back / Start open the in-game menu */
+#else
         if (a->esc_edge) { a->esc_edge = 0; a->paused = !a->paused; title_apply(a); }
+#endif
         if (a->quit) { mv_close(a); break; }
         if (a->mv_open) {                                /* the map viewer holds the game: redraw it (the marker blinks) */
             a->zoomable = a->pf_zoom;
@@ -1439,11 +1720,11 @@ static int key_menu(const App *a, const Uint8 *k, int town)
 }
 
 /* F1 / F2, STICK.BIN's own music and sound-effect hotkeys */
-static void audio_hotkeys(const App *a, const Uint8 *k)
+static void audio_hotkeys(App *a, const Uint8 *k)
 {
     int f1 = input_key_down(&a->in, ACT_MUSIC, 0, k, 0), f2 = input_key_down(&a->in, ACT_SFX, 0, k, 0);
-    if (f1 && !f1_was) { music_on = !music_on; audio_music_enable(music_on); PREFS_CHANGED(a); }
-    if (f2 && !f2_was) { sfx_on = !sfx_on; audio_sfx_enable(sfx_on); PREFS_CHANGED(a); }
+    if (f1 && !f1_was) music_set(a, !music_on);
+    if (f2 && !f2_was) sfx_set(a, !sfx_on);
     f1_was = f1; f2_was = f2;
 }
 #endif
@@ -1508,7 +1789,9 @@ static void usage(void)
         "  --touch M   on-screen touch controls: auto (default: shown on the first touch,\n"
         "              hidden again by keyboard or controller use), on or off; size and opacity\n"
         "              are touch.size / touch.opacity in zeliard.ini\n"
-        "  --fullscreen  start full-screen (F or F11, or Alt+Enter, toggles; Esc pauses, Q quits)\n"
+        "  --fullscreen  start full-screen (F or F11, or Alt+Enter, toggles; Esc opens the menu, Q quits)\n"
+        "  --menu-layout L  the in-game menu's look: desktop (default) or mobile (the phone layout,\n"
+        "              the default on Android); the web page has no in-game menu\n"
         "  --zoom[=N]    start with the decorative border cropped (Z toggles); =N picks a level: 0 off, 1 cropped, 2 and 3 the\n"
         "                --wide view's zoom-out levels (more rows; more rows and columns), which Z then cycles\n"
         "  --wide        the wide cavern view, MCGA only: a 16:10 picture (36 columns instead of 28) and Z's zoom-out levels, up to\n"
@@ -2773,12 +3056,20 @@ static void config_capture(Config *c, const App *a, const char *dir, int backend
     c->zoom = a->zoom;                  /* the level: 0 off / normal, 1 cropped, 2 and 3 the zoom-out levels */
     c->smooth = a->smooth;
     c->wide = a->wide;
-    snprintf(c->video, sizeof c->video, "%s", video_mode_name(a->video));
+    snprintf(c->video, sizeof c->video, "%s", video_mode_name(a->video_next >= 0 ? a->video_next : a->video));   /* #139: a menu pick is for the next start */
     snprintf(c->filter, sizeof c->filter, "%s", present_filter_name(a->filter));
     snprintf(c->aspect, sizeof c->aspect, "%s", a->square ? "1:1" : "4:3");
     c->music = music_on; c->sfx = sfx_on;
     c->speaker = backend == AUDIO_SPEAKER ? 1 : 0;
+    if (a->audio_next >= 0) { backend = a->audio_next; c->speaker = backend == AUDIO_SPEAKER ? 1 : 0; }
     snprintf(c->audio, sizeof c->audio, "%s", audio_backend_key(backend));
+#ifdef HAVE_SDL
+    if (a->touch_cfg) {                 /* #139: the menu's Controls rows changed them */
+        snprintf(c->touch, sizeof c->touch, "%s", touch_mode_name(a->touch.mode));
+        c->touch_size = a->touch.size;
+        c->touch_opacity = a->touch.opacity;
+    }
+#endif
 }
 
 #ifdef __EMSCRIPTEN__
@@ -2828,6 +3119,12 @@ int main(int argc, char **argv)
 {
     static App a; memset(&a, 0, sizeof a);
     a.frame_ms = FRAME_MS_DEFAULT; a.speed = SPEED_DEFAULT; a.scale = 3; a.video = VID_MCGA; a.ring_dbg = -1;
+    a.video_next = a.audio_next = -1;
+#ifdef __ANDROID__
+    a.menu_layout = MENU_LAYOUT_MOBILE;         /* #139: touch first on a phone */
+#else
+    a.menu_layout = MENU_LAYOUT_DESKTOP;
+#endif
     a.filter = FILTER_SHARP;                    /* #53: the fidelity-first default */
     Config cfg; char cfgpath[CONFIG_PATH_MAX];
     config_resolve_path(cfgpath, sizeof cfgpath, argv[0]);
@@ -2838,7 +3135,7 @@ int main(int argc, char **argv)
     Shell *sh = &a.sh;
     const char *dir = NULL;
     int map_idx = 0, pos_col = -1, pos_row = -1, start_in_town = -1, town_col = -1, town_scr = -1, town_anim = -1, town_face = 0, npc_i = -1, npc_f = 0;
-    int touch_mode = 0;                         /* #54: --touch auto|on|off (auto = first touch shows it) */
+    int touch_mode = -1;                        /* #54: --touch auto|on|off (auto = first touch shows it); -1 = not given */
     int dbg_sword = -1, dbg_shield = -1, dbg_level = -1, dbg_life = -1;
     long dbg_exp = -1, dbg_gold = -1, dbg_keys = -1, dbg_bank = -1, dbg_worn = -1;
     const char *dbg_potions = NULL, *dbg_spells = NULL, *cave_poke = NULL;
@@ -2878,6 +3175,10 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--touch") && i + 1 < argc) {
             touch_mode = touch_mode_by_name(argv[++i]);
             if (touch_mode < 0) { fprintf(stderr, "--touch: expected on, off or auto\n"); return 2; }
+        }
+        else if (!strcmp(argv[i], "--menu-layout") && i + 1 < argc) {      /* #139: which in-game menu look (testing the phone one on a desktop) */
+            a.menu_layout = menu_layout_by_name(argv[++i]);
+            if (a.menu_layout < 0) { fprintf(stderr, "--menu-layout: expected desktop or mobile\n"); return 2; }
         }
         else if (!strcmp(argv[i], "--fullscreen")) { a.fullscreen = 1; have_fullscreen = 1; }
         else if (!strcmp(argv[i], "--zoom")) { a.zoom = ZOOM_CROP; have_zoom = 1; }       /* start zoomed (Z toggles) */
@@ -3028,6 +3329,8 @@ int main(int argc, char **argv)
         fprintf(stderr, "[video] --wide ignored: headless runs draw the original frame\n");
         a.wide = 0;
     }
+    if (touch_mode < 0) touch_mode = (!a.headless && cfg.touch[0]) ? touch_mode_by_name(cfg.touch) : 0;   /* #139: remembered by the menu */
+    if (touch_mode < 0) touch_mode = 0;
 #ifdef HAVE_SDL
     touch_init(&a.touch, touch_mode, a.headless ? -1 : cfg.touch_size, a.headless ? -1 : cfg.touch_opacity);
 #endif
@@ -3135,6 +3438,7 @@ int main(int argc, char **argv)
     /* audio before shell_init: loading a map starts its score (shell.c).  A
      * headless run without --dump-audio never opens it, so `make verify` and
      * the scripted runs stay silent and do no extra work. */
+    a.audio_cur = audio_backend;
     if (want_audio && (!a.headless || wav_path)) {
         audio_init(gdir, audio_backend, wav_path == NULL && !a.headless);
         if (!music_on) audio_music_enable(0);       /* #42: the config's F1 state */
@@ -3305,6 +3609,9 @@ int main(int argc, char **argv)
          * itself so the integer and sharp-bilinear filters can differ (#53) */
         a.tex = SDL_CreateTexture(a.ren, SDL_PIXELFORMAT_RGB24, SDL_TEXTUREACCESS_STREAMING, vw, vh);
         a.tex_w = vw; a.tex_h = vh;
+#ifdef ZEL_MENU
+        menu_setup(&a);
+#endif
 #ifdef __EMSCRIPTEN__
         window_follow_view(&a);                     /* #137: tell the page the picture's shape */
 #endif

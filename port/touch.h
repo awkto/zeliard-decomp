@@ -82,6 +82,7 @@ int  touch_stick_dirs(int dx, int dy, int r);
 /* ---------------------------------------------------------------- state */
 enum { TOUCH_AUTO = 0, TOUCH_ON, TOUCH_OFF };   /* --touch auto|on|off */
 int  touch_mode_by_name(const char *s);         /* -1 unknown */
+const char *touch_mode_name(int mode);          /* "auto" / "on" / "off" (the ini spelling) */
 
 /* TEV_TAP: a finger came down on no control (x, y = window pixel) */
 enum { TEV_NONE = 0, TEV_ESC, TEV_ITEMS, TEV_QSAVE, TEV_QLOAD, TEV_CHAR, TEV_TAP };
@@ -114,6 +115,12 @@ void touch_resize(Touch *t, int w, int h);
 int  touch_visible(const Touch *t);
 /* Tell it the window size and where the game picture is (window pixels); re-lays out on a change. */
 void touch_set_content(Touch *t, int w, int h, int cx, int cy, int cw, int ch);
+/* #139, the in-game menu's Controls page: change the mode / size / opacity live
+ * (clamped like touch_init), and let go of every finger (the menu took over). */
+void touch_set_mode(Touch *t, int mode);
+void touch_set_size(Touch *t, int size_pct);
+void touch_set_opacity(Touch *t, int opacity_pct);
+void touch_release(Touch *t);
 /* Dialog mode: Esc/Items/Sword/Magic read CANCEL/OK/PICK/DEL. */
 void touch_set_dialog(Touch *t, int on);
 
