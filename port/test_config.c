@@ -290,13 +290,13 @@ static void t_autoatk(void)
 
 /* ------------------------------------------------------- the in-game menu (#139) */
 /* A fake front end: a few settings as plain ints, an action log. */
-static struct { int filter, zoom, wide, music, speed, tsize, quit, saved, load_slot, map_ok, acts; char last[32]; } fh;
+static struct { int filter, zoom, wide, music, speed, tsize, haptics, quit, saved, load_slot, map_ok, acts; char last[32]; } fh;
 static int fh_get(void *c, int id, int arg)
 {
     (void)c; (void)arg;
     switch (id) {
     case MI_FILTER: return fh.filter; case MI_ZOOM: return fh.zoom; case MI_WIDE: return fh.wide;
-    case MI_MUSIC: return fh.music; case MI_SPEED: return fh.speed; case MI_TOUCH_SIZE: return fh.tsize;
+    case MI_MUSIC: return fh.music; case MI_SPEED: return fh.speed; case MI_TOUCH_SIZE: return fh.tsize; case MI_TOUCH_HAPTICS: return fh.haptics;
     default: return 0;
     }
 }
@@ -305,7 +305,7 @@ static void fh_set(void *c, int id, int arg, int v)
     (void)c; (void)arg;
     switch (id) {
     case MI_FILTER: fh.filter = v; break; case MI_ZOOM: fh.zoom = v; break; case MI_WIDE: fh.wide = v; break;
-    case MI_MUSIC: fh.music = v; break; case MI_SPEED: fh.speed = v; break; case MI_TOUCH_SIZE: fh.tsize = v; break;
+    case MI_MUSIC: fh.music = v; break; case MI_SPEED: fh.speed = v; break; case MI_TOUCH_SIZE: fh.tsize = v; break; case MI_TOUCH_HAPTICS: fh.haptics = v; break;
     default: break;
     }
 }
@@ -407,7 +407,7 @@ static void t_menu(void)
     /* Controls: the key reference from the host, no touch rows on the desktop */
     goto_row(&m, "Controls"); menu_nav(&m, &FH, MN_OK);
     ck(m.nrows == 4 && !strcmp(m.row[1].label, "Action 1") && !strcmp(m.row[1].value, "Key 1"), "the desktop's Controls page is the key list (+ Back)");
-    ck(row_of(&m, "Size") < 0, "no touch rows on the desktop");
+    ck(row_of(&m, "Size") < 0 && row_of(&m, "Vibrate on press") < 0, "no touch rows on the desktop");
     ck(menu_nav(&m, &FH, MN_END) == MR_MOVED && !strcmp(m.row[menu_cursor(&m)].label, "Back"), "End goes to the last row");
     menu_nav(&m, &FH, MN_HOME);
     ck(menu_cursor(&m) == 0, "Home to the first");
@@ -430,11 +430,16 @@ static void t_menu(void)
     menu_init(&mm, MENU_SHOW_MOBILE);
     menu_open(&mm, &FH);
     goto_row(&mm, "Controls"); menu_nav(&mm, &FH, MN_OK);
-    ck(row_of(&mm, "Touch controls") == 0 && row_of(&mm, "Size") == 1 && row_of(&mm, "Opacity") == 2 && mm.nrows == 4,
-       "mobile Controls: mode, size, opacity, Back");
+    ck(row_of(&mm, "Touch controls") == 0 && row_of(&mm, "Size") == 1 && row_of(&mm, "Opacity") == 2 &&
+       row_of(&mm, "Vibrate on press") == 3 && mm.nrows == 5,
+       "mobile Controls: mode, size, opacity, vibrate, Back");
     ck(menu_set_value(&mm, &FH, 1, 133) == MR_CHANGED && fh.tsize == 130, "a size drag snaps to the step of 10");
     menu_nav(&mm, &FH, MN_BACK); goto_row(&mm, "Display"); menu_nav(&mm, &FH, MN_OK);
     ck(row_of(&mm, "Fullscreen") < 0, "no Fullscreen row on a phone");
+    ck(row_of(&mm, "Orientation") >= 0, "an Orientation row on a phone");
+    menu_nav(&mm, &FH, MN_BACK); goto_row(&mm, "Controls"); menu_nav(&mm, &FH, MN_OK);
+    menu_activate(&mm, &FH, row_of(&mm, "Vibrate on press"));
+    ck(fh.haptics == 1, "Vibrate on press is a toggle through the host");
 
     /* the layouts */
     MenuLayout L;
@@ -483,6 +488,13 @@ static void t_menu(void)
     ck(config_set(&c, "touch", "off") == 1 && !strcmp(c.touch, "off") && config_set(&c, "touch", "maybe") == 0, "touch=auto|on|off");
     char buf[4096]; config_render(&c, buf, sizeof buf);
     ck(strstr(buf, "touch=off\n") != NULL, "touch= is written back");
+    /* #139 step 2: haptics and orientation */
+    ck(c.touch_haptics == -1 && c.orientation[0] == 0, "haptics and orientation start unset");
+    ck(config_set(&c, "touch.haptics", "0") == 1 && c.touch_haptics == 0 && config_set(&c, "touch.haptics", "loud") == 0, "touch.haptics is a boolean");
+    ck(config_set(&c, "orientation", "landscape") == 1 && !strcmp(c.orientation, "landscape") &&
+       config_set(&c, "orientation", "sideways") == 0 && !strcmp(c.orientation, "landscape"), "orientation=portrait|landscape");
+    config_render(&c, buf, sizeof buf);
+    ck(strstr(buf, "touch.haptics=0\n") && strstr(buf, "orientation=landscape\n"), "both are written back");
 }
 
 int main(void)

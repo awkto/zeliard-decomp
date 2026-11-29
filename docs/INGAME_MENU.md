@@ -19,8 +19,8 @@ the port's state and to **the function the hotkey already calls**: `filter_set` 
 `sfx_set` (F1 / F2), `speed_apply` (the F9 dialog's digit), `statekeys_request` (Ctrl / Alt + digit),
 `mv_toggle` (M).  The hotkey branches in `pump_events` were reduced to calls of those same
 functions, so there is one code path per setting and the menu changes `zeliard.ini` the way a key
-does (captured at exit).  New keys: `touch=auto|on|off`, and `touch.size` / `touch.opacity` are
-written once the menu changed them; a video driver or sound device picked in the menu is written
+does (captured at exit).  New keys: `touch=auto|on|off`, and `touch.size` / `touch.opacity` (and, step 2,
+`touch.haptics` / `orientation`) are written once the menu changed them; a video driver or sound device picked in the menu is written
 for the next start (`App.video_next` / `audio_next`), since both are chosen at start-up.
 
 ## Opening and closing
@@ -48,10 +48,29 @@ window), so the menu cannot appear and every trace stays byte-identical with mai
   a round back button, switches, arrow buttons, draggable sliders, drag to scroll.  One finger
   drives it; SDL's touch-synthesised mouse events are ignored.
 
+## Step 2: Android look, portrait, haptics
+
+* **Touch controls** (`touch.c`) restyled to the shipped apps: portrait panel under the picture
+  (strip Z 1-9 Y N, stick, SWORD / MAGIC / JUMP / combo, pills ⚙ ESC SAVE LOAD MAP SPD ENTER FF),
+  landscape in the pillar columns or over the picture at the opacity setting.  ⚙ raises
+  `esc_edge` like Back, MAP calls `mv_toggle`, SPD sets `speed_req`, Z calls `zoom_key`.  The
+  controls stay drawn under the open menu.
+* **Orientation**: a Display row on mobile (`MI_ORIENTATION`, `orientation=portrait|landscape`,
+  portrait by default).  Android: `platform_set_orientation` -> `ZeliardActivity.zelSetOrientation`
+  (USER_PORTRAIT / USER_LANDSCAPE, applied live; the activity also reads the ini in `onCreate` so
+  the first frame has the right shape, and overrides SDL's own `setOrientationBis`).  Desktop: the
+  window's width and height are swapped.
+* **Haptics**: Controls row *Vibrate on press* (`MI_TOUCH_HAPTICS`, `touch.haptics`, default on).
+  `Touch.presses` counts presses on controls; `pump_events` ticks once per new press through
+  `platform_haptic_tick` -> `ZeliardActivity.zelHaptic` (`performHapticFeedback(KEYBOARD_TAP)`,
+  no permission needed).
+* **Controller**: plugging one in hides the controls in Auto with an OSD line; a touch shows them.
+* **App**: label "Zeliard Decomp" (id still `com.awkto.zeliard.port`), activity
+  `userPortrait`.
+
 ## Left for the later steps of #139
 
-Android touch restyle with the gear / map buttons (step 2), portrait default + orientation row
-(3), haptics, controller polish (analogue stick in the menu, connect hint), soft keyboard for the
-F7 name box (4), "Replace game files" (5), and the desktop extras: window scale, open save
-folder, F1 to the key sheet, first-run drop screen (7).  There is no volume row: the audio mixer
-has no master gain yet (`volume=` is carried in the ini but unused).
+Soft keyboard for the F7 name box (4), controller polish (analogue stick in the menu) (4),
+"Replace game files" (5), release keystore and APK page (6), and the desktop extras: window
+scale, open save folder, F1 to the key sheet, first-run drop screen (7).  There is no volume row:
+the audio mixer has no master gain yet (`volume=` is carried in the ini but unused).

@@ -66,11 +66,23 @@ static void t_layout(void)
                 if (a->x < b->x + b->w && b->x < a->x + a->w && a->y < b->y + b->h && b->y < a->y + a->h) clash++;
             }
         ck(clash == 0, "%dx%d: %d overlapping control pairs", L.win_w, L.win_h, clash);
-        /* the digit row keeps its order: 1..9 Y N, left to right */
-        int ordered = 1;
+        /* the strip keeps its order: Z 1..9 Y N, left to right */
+        int ordered = L.c[TC_ZOOM].x < L.c[TC_KEY0].x && !strcmp(L.c[TC_ZOOM].label, "Z");
         for (int i = 1; i < TC_NKEYS; i++) if (L.c[TC_KEY0 + i].x <= L.c[TC_KEY0 + i - 1].x) ordered = 0;
         ck(ordered && L.c[TC_KEY0].label[0] == '1' && L.c[TC_KEY0 + 9].label[0] == 'Y' && L.c[TC_KEY0 + 10].label[0] == 'N',
-           "%dx%d: digit row is 1..9 Y N", L.win_w, L.win_h);
+           "%dx%d: the strip is Z 1..9 Y N", L.win_w, L.win_h);
+        /* the pills keep theirs: gear ESC SAVE LOAD MAP SPD ENTER FF */
+        static const char *const pl[TC_NPILLS] = { "", "ESC", "SAVE", "LOAD", "MAP", "SPD", "ENTER", "FF" };
+        int pills = 1;
+        for (int i = 0; i < TC_NPILLS; i++) {
+            if (strcmp(L.c[TC_PILL0 + i].label, pl[i])) pills = 0;
+            if (i && L.c[TC_PILL0 + i].x <= L.c[TC_PILL0 + i - 1].x) pills = 0;
+        }
+        ck(pills && L.c[TC_GEAR].icon == TI_GEAR && L.c[TC_TURBO].icon == TI_FF, "%dx%d: the pills are gear ESC SAVE LOAD MAP SPD ENTER FF", L.win_w, L.win_h);
+        /* the action cluster: sword and magic side by side, combo and jump above them */
+        ck(L.c[TC_SWORD].y == L.c[TC_MAGIC].y && L.c[TC_SWORD].x < L.c[TC_MAGIC].x && L.c[TC_COMBO].y < L.c[TC_SWORD].y &&
+           L.c[TC_JUMP].y == L.c[TC_COMBO].y && L.c[TC_JUMP].x < L.c[TC_COMBO].x && L.c[TC_COMBO].icon == TI_UPDOWN &&
+           !strcmp(L.c[TC_COMBO].sub, "SWORD"), "%dx%d: SWORD MAGIC below, JUMP and the gold combo above", L.win_w, L.win_h);
     }
     /* size scales the controls; the extremes clamp */
     TouchLayout a, b, c;
@@ -129,11 +141,24 @@ static void t_layout_in(void)
     }
     int cx, cy, cw, ch;
     TouchLayout L;
-    /* portrait: the picture sits at the top, everything is below it, digits first */
+    /* portrait: the picture sits at the top, the panel below: strip, stick and buttons, pills */
     picture(390, 844, &cx, &cy, &cw, &ch);
     touch_layout_in(&L, 390, 844, 100, cx, cy, cw, ch);
     ck(cy == 0 && cw == 390 && ch == 292, "phone portrait: picture at the top, 390x292 (y=%d, %dx%d)", cy, cw, ch);
-    ck(L.c[TC_KEY0].y >= ch && L.c[TC_ESC].y > L.c[TC_KEY0].y && L.stick_cy > L.c[TC_ESC].y, "phone portrait: digits, menu row, then stick, all under the picture");
+    ck(L.panel && L.panel_y == ch, "phone portrait: the controls own a panel from the picture's bottom edge (%d)", L.panel_y);
+    ck(L.c[TC_KEY0].y >= ch && L.stick_cy - L.stick_r > L.c[TC_KEY0].y + L.c[TC_KEY0].h &&
+       L.c[TC_ESC].y > L.stick_cy + L.stick_r && L.c[TC_ESC].y > L.c[TC_SWORD].y + L.c[TC_SWORD].h,
+       "phone portrait: strip, then stick and buttons, then the pill row, all under the picture");
+    ck(L.c[TC_GEAR].x < L.c[TC_TURBO].x && L.c[TC_TURBO].x + L.c[TC_TURBO].w > 390 * 9 / 10, "phone portrait: the pills span the width");
+    /* the shipped proportions on a 1080x2400 phone: stick r = 0.17w, actions r = 0.09w */
+    picture(1080, 2400, &cx, &cy, &cw, &ch);
+    touch_layout_in(&L, 1080, 2400, 100, cx, cy, cw, ch);
+    ck(!L.overlay && L.panel && L.stick_r == 1080 * 17 / 100 && L.c[TC_SWORD].w / 2 == 1080 * 9 / 100,
+       "1080x2400: stick r %d (183), actions r %d (97)", L.stick_r, L.c[TC_SWORD].w / 2);
+    touch_layout_in(&L, 1080, 2400, 50, cx, cy, cw, ch);
+    ck(L.stick_r == 1080 * 17 / 200, "touch.size 50%% halves the stick in the panel (%d)", L.stick_r);
+    touch_layout_in(&L, 1080, 2400, 200, cx, cy, cw, ch);
+    ck(!L.overlay && L.stick_r > 1080 * 17 / 100, "touch.size 200%% still fits the panel, as big as it can (%d)", L.stick_r);
     /* the legacy call (picture = whole window) is the plain overlay */
     touch_layout(&L, 1280, 720, 100);
     ck(L.overlay && L.c[TC_KEY0].over, "touch_layout() without a picture is the overlay layout");
@@ -146,7 +171,7 @@ static void t_layout_in(void)
     /* a phone held sideways: 844x390 -> 520 px picture, 162 px columns, scaled to fit */
     picture(844, 390, &cx, &cy, &cw, &ch);
     touch_layout_in(&L, 844, 390, 100, cx, cy, cw, ch);
-    ck(!L.overlay, "844x390 landscape phone: controls fit in the columns (unit %d)", L.unit);
+    ck(!L.overlay && !L.panel, "844x390 landscape phone: controls fit in the columns (unit %d), no opaque panel", L.unit);
     /* touch_to_frame maps the picture to the 320x200 frame */
     int fx, fy;
     picture(390, 844, &cx, &cy, &cw, &ch);
@@ -159,11 +184,12 @@ static void t_layout_in(void)
     touch_set_content(&t, 390, 844, cx, cy, cw, ch);
     ck(!t.L.overlay && t.L.win_h == 844, "touch_set_content lays out for the picture");
     touch_set_dialog(&t, 1);
-    ck(!strcmp(t.L.c[TC_ITEMS].label, "OK") && !strcmp(t.L.c[TC_ESC].label, "CANCEL") && !strcmp(t.L.c[TC_SWORD].label, "PICK"), "dialog mode relabels Items/Esc/Sword");
+    ck(!strcmp(t.L.c[TC_ITEMS].label, "OK") && !strcmp(t.L.c[TC_ESC].label, "CANCEL") && !strcmp(t.L.c[TC_SWORD].label, "PICK") &&
+       t.L.c[TC_COMBO].icon == TI_NONE, "dialog mode relabels Items/Esc/Sword and blanks the combo");
     touch_resize(&t, 400, 800);
     ck(!strcmp(t.L.c[TC_ITEMS].label, "OK"), "...and keeps them across a resize");
     touch_set_dialog(&t, 0);
-    ck(!strcmp(t.L.c[TC_ITEMS].label, "ITEMS"), "...and restores them");
+    ck(!strcmp(t.L.c[TC_ITEMS].label, "ENTER") && t.L.c[TC_COMBO].icon == TI_UPDOWN, "...and restores them");
     touch_set_content(&t, 390, 844, cx, cy, cw, ch);
     TouchEvent e;
     touch_finger_down(&t, 1, 100, 100);                 /* on the picture, on no control */
@@ -287,6 +313,17 @@ static void t_fingers(void)
     ck(touch_combo_held(&t) && touch_buttons(&t) == 0, "combo is level-reported; the pulse comes from autoatk.h");
     touch_finger_up(&t, 7);
 
+    /* JUMP holds up; SWORD is also reported for the cavern's auto-fire */
+    centre(L, TC_JUMP, &x, &y);
+    touch_finger_down(&t, 9, x, y);
+    ck(touch_dirs(&t) == DIR_UP && touch_buttons(&t) == 0, "jump holds up");
+    touch_finger_up(&t, 9);
+    centre(L, TC_SWORD, &x, &y);
+    touch_finger_down(&t, 9, x, y);
+    ck(touch_sword_held(&t) && touch_buttons(&t) == 1, "sword: the button bit, and touch_sword_held for the auto-fire");
+    touch_finger_up(&t, 9);
+    ck(!touch_sword_held(&t), "...released");
+
     /* items is held, and queues an event */
     centre(L, TC_ITEMS, &x, &y);
     touch_finger_down(&t, 8, x, y);
@@ -329,6 +366,23 @@ static void t_events(void)
     for (int i = 0; i < 40; i++) { centre(L, TC_KEY0, &x, &y); touch_finger_down(&t, 9, x, y); touch_finger_up(&t, 9); }
     int n = 0; while (touch_next_event(&t, &e)) n++;
     ck(n == TOUCH_EVQ, "the queue is bounded (%d)", n);
+    /* #139: the gear, map, speed and zoom keys */
+    static const struct { int id, kind; } K[] = { { TC_GEAR, TEV_MENU }, { TC_MAP, TEV_MAP }, { TC_SPEED, TEV_SPEED }, { TC_ZOOM, TEV_ZOOM } };
+    ok = 1;
+    for (unsigned i = 0; i < sizeof K / sizeof K[0]; i++) {
+        centre(L, K[i].id, &x, &y); touch_finger_down(&t, 20, x, y); touch_finger_up(&t, 20);
+        if (!touch_next_event(&t, &e) || e.kind != K[i].kind) ok = 0;
+    }
+    ck(ok, "gear -> the menu, MAP -> the map, SPD -> the speed dialog, Z -> zoom");
+    /* the haptic counter: one per press on a control, none on empty ground or a slide */
+    unsigned p0 = t.presses;
+    centre(L, TC_SWORD, &x, &y); touch_finger_down(&t, 21, x, y);
+    touch_finger_move(&t, 21, x + 3, y);
+    centre(L, TC_MAGIC, &x, &y); touch_finger_down(&t, 22, x, y);
+    touch_finger_down(&t, 23, L->win_w / 2, L->win_h / 2);
+    ck(t.presses - p0 == 2, "presses counts control presses only (%u)", t.presses - p0);
+    for (int i = 21; i <= 23; i++) touch_finger_up(&t, i);
+    while (touch_next_event(&t, &e)) { }
 }
 
 static void t_visibility(void)
@@ -405,7 +459,8 @@ static int shot(const char *dir, const char *ppm)
     static const struct { const char *name; int w, h; } shots[] = {
         { "overlay_landscape_16x9.png", 1280, 720 }, { "overlay_landscape_20x9.png", 1200, 540 },
         { "overlay_portrait.png", 390, 844 }, { "overlay_tablet_4x3.png", 1024, 768 },
-        { "overlay_phone_sideways.png", 844, 390 } };
+        { "overlay_phone_sideways.png", 844, 390 },
+        { "overlay_phone_1080x2400.png", 1080, 2400 }, { "overlay_phone_2400x1080.png", 2400, 1080 } };
     for (unsigned s = 0; s < sizeof shots / sizeof shots[0]; s++) {
         int w = shots[s].w, h = shots[s].h;
         present_set_portrait_top(1);

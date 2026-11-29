@@ -20,7 +20,7 @@ set(SRCS main trace
     text player shop status shell savestate nav playthrough opl2 sn76496 sndjr msd audio
     config autoatk statekeys restore speed mapview smooth menu menufont gd cutscene tear
     video video_mcga video_cga video_ega video_hgc video_tandy video_gd
-    present touch menu_sdl input sync synclife syncdlg net_stub)
+    present touch menu_sdl platform input sync synclife syncdlg net_stub)
 set(SRC_FILES "")
 foreach(s ${SRCS})
     list(APPEND SRC_FILES "${PORT}/${s}.c")

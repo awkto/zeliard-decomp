@@ -19,7 +19,7 @@ void config_init(Config *c)
     memset(c, 0, sizeof *c);
     c->scale = c->fullscreen = c->zoom = c->smooth = c->wide = c->music = c->sfx = -1;
     c->speaker = c->volume = -1;
-    c->touch_size = c->touch_opacity = -1;
+    c->touch_size = c->touch_opacity = c->touch_haptics = -1;
     c->sync = -1;
 }
 
@@ -90,6 +90,8 @@ int config_set(Config *c, const char *key, const char *val)
     if (!strcmp(key, "touch"))          { if (strcmp(val, "auto") && strcmp(val, "on") && strcmp(val, "off")) return 0; copy_str(c->touch, sizeof c->touch, val); return 1; }
     if (!strcmp(key, "touch.size"))     { int v; if (!parse_int(val, &v)) return 0; c->touch_size = v; return 1; }
     if (!strcmp(key, "touch.opacity"))  { int v; if (!parse_int(val, &v)) return 0; c->touch_opacity = v; return 1; }
+    if (!strcmp(key, "touch.haptics"))  { int v; if (!parse_bool(val, &v)) return 0; c->touch_haptics = v; return 1; }
+    if (!strcmp(key, "orientation"))    { if (strcmp(val, "portrait") && strcmp(val, "landscape")) return 0; copy_str(c->orientation, sizeof c->orientation, val); return 1; }
     if (!strcmp(key, "sync"))           { int v; if (!parse_bool(val, &v)) return 0; c->sync = v; return 1; }
     if (!strcmp(key, "sync_base"))      { copy_str(c->sync_base, sizeof c->sync_base, val); return 1; }
     if (!strcmp(key, "sync_key"))       { copy_str(c->sync_key, sizeof c->sync_key, val); return 1; }
@@ -148,6 +150,8 @@ void config_render(const Config *c, char *out, size_t n)
     if (c->touch[0])           EMIT("touch=%s\n", c->touch);
     if (c->touch_size >= 0)    EMIT("touch.size=%d\n", c->touch_size);
     if (c->touch_opacity >= 0) EMIT("touch.opacity=%d\n", c->touch_opacity);
+    if (c->touch_haptics >= 0) EMIT("touch.haptics=%d\n", c->touch_haptics);
+    if (c->orientation[0])     EMIT("orientation=%s\n", c->orientation);
     if (c->sync >= 0)   EMIT("sync=%d\n", c->sync);
     if (c->sync_base[0])  EMIT("sync_base=%s\n", c->sync_base);
     if (c->sync_key[0])   EMIT("sync_key=%s\n", c->sync_key);
