@@ -28,6 +28,33 @@ void mapview_layout(MapViewLayout *L, int ax, int ay, int aw, int ah, int mw, in
     L->y0 = ay + (ah - L->vh * cs) / 2;
 }
 
+void mapview_layout_cs(MapViewLayout *L, int ax, int ay, int aw, int ah, int mw, int mh, int cs)
+{
+    if (cs <= 0) { mapview_layout(L, ax, ay, aw, ah, mw, mh); return; }
+    if (mw < 1) mw = 1;
+    if (mh < 1) mh = 1;
+    if (aw < 1) aw = 1;
+    if (ah < 1) ah = 1;
+    if (cs > MAPVIEW_CS_ZOOM_MAX) cs = MAPVIEW_CS_ZOOM_MAX;
+    L->mw = mw; L->mh = mh; L->cs = cs;
+    L->vw = aw / cs; if (L->vw > mw) L->vw = mw; if (L->vw < 1) L->vw = 1;
+    L->vh = ah / cs; if (L->vh > mh) L->vh = mh; if (L->vh < 1) L->vh = 1;
+    L->pan_x = L->vw < mw;
+    L->pan_y = L->vh < mh;
+    L->x0 = ax + (aw - L->vw * cs) / 2;
+    L->y0 = ay + (ah - L->vh * cs) / 2;
+}
+
+int mapview_zoom_step(int cs, int dir, int fit_cs, int max_cs)
+{
+    if (max_cs > MAPVIEW_CS_ZOOM_MAX) max_cs = MAPVIEW_CS_ZOOM_MAX;
+    if (max_cs < fit_cs) max_cs = fit_cs;
+    if (cs <= 0) cs = fit_cs;
+    int n = dir > 0 ? cs + (cs + 3) / 4 : cs - (cs + 4) / 5;     /* about 25% a step either way, at least one pixel */
+    if (n <= fit_cs) return 0;                                    /* back to the whole-map fit */
+    return n > max_cs ? max_cs : n;
+}
+
 int mapview_segments(int origin, int vis, int n, MapViewSeg seg[2])
 {
     if (n <= 0 || vis <= 0) { seg[0].src = seg[0].len = seg[0].dst = 0; return 1; }

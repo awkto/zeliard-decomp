@@ -52,6 +52,18 @@ static void t_layout(void)
     ck(L.cs == MAPVIEW_CS_MAX && L.vw == 3, "tiny maps stop at the largest cell size");
     mapview_layout(&L, 0, 0, 0, 0, 0, 0);
     ck(L.vw >= 1 && L.vh >= 1 && L.cs >= 1, "degenerate sizes stay sane");
+    /* zoom (#142): a chosen cell size */
+    mapview_layout_cs(&L, 0, 0, 1080, 1920, 256, 64, 0);
+    ck(L.cs == MAPVIEW_CS_MIN && L.vw == 256 && !L.pan_x, "cs 0 is the fit");
+    mapview_layout_cs(&L, 0, 0, 1080, 1920, 256, 64, 30);
+    ck(L.cs == 30 && L.vw == 36 && L.vh == 64 && L.pan_x && !L.pan_y, "a phone zoomed to 30 px: 36 columns, all 64 rows (vw %d vh %d)", L.vw, L.vh);
+    ck(L.x0 == (1080 - 36 * 30) / 2 && L.y0 == (1920 - 64 * 30) / 2, "and is centred");
+    mapview_layout_cs(&L, 0, 0, 1080, 1920, 256, 64, 1000);
+    ck(L.cs == MAPVIEW_CS_ZOOM_MAX && L.pan_y, "the zoom stops at the largest cell");
+    ck(mapview_zoom_step(0, 1, 4, 60) == 5, "zoom in from the fit");
+    ck(mapview_zoom_step(40, 1, 4, 60) == 50 && mapview_zoom_step(50, 1, 4, 60) == 60 && mapview_zoom_step(60, 1, 4, 60) == 60, "zoom in stops at max");
+    ck(mapview_zoom_step(40, -1, 4, 60) == 32, "zoom out");
+    ck(mapview_zoom_step(5, -1, 4, 60) == 0 && mapview_zoom_step(0, -1, 4, 60) == 0, "zoom out lands on the fit");
 }
 
 static void t_mapping(void)

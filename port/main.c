@@ -171,6 +171,14 @@ typedef struct {
     SDL_Texture *mv_tex;                /* the map raster, built when it opens */
     int      mv_ox, mv_oy, mv_center;   /* view origin in cells; mv_center: re-centre on the hero at the next draw */
     Uint32   mv_note_until;             /* "No map in town" shows until this SDL tick */
+    int      mv_cs;                     /* #142: the zoom, window pixels per cell (0 = the whole-map fit) */
+    int      mv_touch;                  /* it was opened with the touch controls up: finger gestures, a close button */
+    int      mv_bot;                    /* the footer's height as last drawn (the layout's bottom edge) */
+    long long mv_fid[2]; int mv_fn;     /* the fingers on the map (one: drag, two: pinch) */
+    int      mv_fx[2], mv_fy[2];
+    int      mv_pd0, mv_pcs0;           /* the pinch's starting distance and cell size */
+    int      mv_dax, mv_day;            /* drag pixels not yet a whole cell */
+    int      mv_tap_x, mv_tap_y, mv_moved; Uint32 mv_tap_t, mv_last_tap;
     int      pf_zoom;                   /* ...and what the last present_frame did, for the viewer's redraw */
     int      pf_w, pf_h;                /* the last picture size present_frame drew, so the viewer can redraw under itself */
 #ifdef ZEL_MENU
@@ -437,6 +445,73 @@ static void mv_close(App *a)
     if (a->mv_tex) { SDL_DestroyTexture(a->mv_tex); a->mv_tex = NULL; }
 }
 
+/* #142: the viewer's chrome scale and its map area, shared by drawing and input so a gesture lands where it was
+ * drawn.  A phone gets bigger text (its pixels are small). */
+static int mv_scale(const App *a, int ow)
+{
+    int s = a->mv_touch ? ow / 260 : ow / 400;
+    if (s < 2) s = 2;
+    if (s > (a->mv_touch ? 6 : 4)) s = a->mv_touch ? 6 : 4;
+    return s;
+}
+static void mv_area(const App *a, int ow, int oh, int *ay, int *ah)
+{
+    int s = mv_scale(a, ow), top = 12 * s, bot = a->mv_bot > 0 ? a->mv_bot : 12 * s;
+    *ay = top; *ah = oh - top - bot;
+}
+static int mv_layout(const App *a, MapViewLayout *L, int ow, int oh)
+{
+    int ay, ah;
+    mv_area(a, ow, oh, &ay, &ah);
+    MapViewLayout F;
+    mapview_layout(&F, 0, ay, ow, ah, a->mv_g->map->width, MAP_ROWS);
+    mapview_layout_cs(L, 0, ay, ow, ah, a->mv_g->map->width, MAP_ROWS, a->mv_cs > F.cs ? a->mv_cs : 0);
+    return F.cs;
+}
+static int mv_cs_max(int ow, int oh) { int m = (ow < oh ? ow : oh) / 8; return m > MAPVIEW_CS_ZOOM_MAX ? MAPVIEW_CS_ZOOM_MAX : m; }
+/* zoom to `cs` (0 = the fit) keeping the map cell under window pixel (fx, fy) where it is */
+static void mv_zoom_to(App *a, int cs, int fx, int fy)
+{
+    int ow = 0, oh = 0;
+    if (!a->mv_g || SDL_GetRendererOutputSize(a->ren, &ow, &oh) != 0 || ow <= 0) return;
+    MapViewLayout L;
+    mv_layout(a, &L, ow, oh);
+    int col = a->mv_ox + (fx - L.x0) / L.cs, row = a->mv_oy + (fy - L.y0) / L.cs;
+    int fit = mv_layout(a, &L, ow, oh), mx = mv_cs_max(ow, oh);
+    if (cs > mx) cs = mx;
+    a->mv_cs = cs > fit ? cs : 0;
+    mv_layout(a, &L, ow, oh);
+    a->mv_ox = col - (fx - L.x0) / L.cs; a->mv_oy = row - (fy - L.y0) / L.cs;
+    mapview_pan(&L, &a->mv_ox, &a->mv_oy, 0, 0);
+}
+static void mv_zoom_step_at(App *a, int dir, int fx, int fy)
+{
+    int ow = 0, oh = 0;
+    if (!a->mv_g || SDL_GetRendererOutputSize(a->ren, &ow, &oh) != 0 || ow <= 0) return;
+    MapViewLayout L;
+    int fit = mv_layout(a, &L, ow, oh);
+    mv_zoom_to(a, mapview_zoom_step(a->mv_cs, dir, fit, mv_cs_max(ow, oh)), fx, fy);
+}
+/* pan by window pixels (a drag): the map follows the finger */
+static void mv_drag(App *a, int dx, int dy)
+{
+    int ow = 0, oh = 0;
+    if (!a->mv_g || SDL_GetRendererOutputSize(a->ren, &ow, &oh) != 0 || ow <= 0) return;
+    MapViewLayout L;
+    mv_layout(a, &L, ow, oh);
+    a->mv_dax += dx; a->mv_day += dy;
+    int cx = a->mv_dax / L.cs, cy = a->mv_day / L.cs;
+    a->mv_dax -= cx * L.cs; a->mv_day -= cy * L.cs;
+    if (cx || cy) mapview_pan(&L, &a->mv_ox, &a->mv_oy, -cx, -cy);
+}
+/* the close button a touch-opened viewer draws at the header's right end */
+static SDL_Rect mv_close_rect(const App *a, int ow)
+{
+    int s = mv_scale(a, ow), h = 12 * s;
+    SDL_Rect r = { ow - 3 * h / 2, 0, 3 * h / 2, h };
+    return r;
+}
+
 static void mv_open_cavern(App *a, Game *g)
 {
     const Map *m = g->map;
@@ -448,10 +523,75 @@ static void mv_open_cavern(App *a, Game *g)
         if (a->mv_tex) {
             SDL_UpdateTexture(a->mv_tex, NULL, px, m->width * 8 * 4);
             a->mv_open = 1; a->mv_g = g; a->mv_center = 1;
+            a->mv_touch = touch_visible(&a->touch);
+            touch_release(&a->touch);            /* the map takes the fingers while it is up */
+            a->mv_fn = 0; a->mv_dax = a->mv_day = 0; a->mv_bot = 0;
+            a->mv_cs = 0;
+            if (a->mv_touch) {                   /* a phone opens zoomed in: every row, the hero's stretch of columns */
+                int ow = 0, oh = 0;
+                if (SDL_GetRendererOutputSize(a->ren, &ow, &oh) == 0 && ow > 0) {
+                    int ay, ah;
+                    mv_area(a, ow, oh, &ay, &ah);
+                    a->mv_cs = ah / MAP_ROWS;
+                    int mx = mv_cs_max(ow, oh);
+                    if (a->mv_cs > mx) a->mv_cs = mx;
+                }
+            }
             mv_annotate(a, g);
         } else fprintf(stderr, "[map] texture: %s\n", SDL_GetError());
     }
     free(px);
+}
+
+/* #142: fingers on the open viewer -- one drags the map, two pinch-zoom it round their midpoint, a double tap
+ * re-centres on the hero, the header's X closes it.  Returns 1 when taken (always, while it is up). */
+static int mv_finger(App *a, const SDL_TouchFingerEvent *f, int ow, int oh)
+{
+    int x = (int)(f->x * ow), y = (int)(f->y * oh);
+    int i = a->mv_fn > 0 && a->mv_fid[0] == (long long)f->fingerId ? 0 : a->mv_fn > 1 && a->mv_fid[1] == (long long)f->fingerId ? 1 : -1;
+    if (f->type == SDL_FINGERDOWN) {
+        if (a->mv_fn == 0) {
+            SDL_Rect r = mv_close_rect(a, ow);
+            if (a->mv_touch && x >= r.x && y < r.y + r.h) { mv_close(a); return 1; }
+            a->mv_tap_x = x; a->mv_tap_y = y; a->mv_tap_t = SDL_GetTicks(); a->mv_moved = 0;
+        }
+        if (a->mv_fn >= 2) return 1;
+        i = a->mv_fn++;
+        a->mv_fid[i] = (long long)f->fingerId; a->mv_fx[i] = x; a->mv_fy[i] = y;
+        if (a->mv_fn == 2) {
+            int dx = a->mv_fx[1] - a->mv_fx[0], dy = a->mv_fy[1] - a->mv_fy[0];
+            MapViewLayout L;
+            mv_layout(a, &L, ow, oh);
+            a->mv_pd0 = (int)SDL_sqrt((double)dx * dx + (double)dy * dy); a->mv_pcs0 = L.cs; a->mv_moved = 1;
+        }
+        return 1;
+    }
+    if (i < 0) return 1;
+    if (f->type == SDL_FINGERMOTION) {
+        int px = a->mv_fx[i], py = a->mv_fy[i];
+        a->mv_fx[i] = x; a->mv_fy[i] = y;
+        if (a->mv_fn == 1) {
+            int tx = x - a->mv_tap_x, ty = y - a->mv_tap_y;
+            if (tx * tx + ty * ty > (ow / 40) * (ow / 40)) a->mv_moved = 1;
+            if (a->mv_moved) mv_drag(a, x - px, y - py);
+        } else if (a->mv_pd0 > 0) {
+            int dx = a->mv_fx[1] - a->mv_fx[0], dy = a->mv_fy[1] - a->mv_fy[0];
+            double d = SDL_sqrt((double)dx * dx + (double)dy * dy);
+            int cs = (int)(a->mv_pcs0 * d / a->mv_pd0 + 0.5);
+            mv_zoom_to(a, cs, (a->mv_fx[0] + a->mv_fx[1]) / 2, (a->mv_fy[0] + a->mv_fy[1]) / 2);
+        }
+        return 1;
+    }
+    /* up */
+    if (a->mv_fn == 1 && !a->mv_moved && SDL_GetTicks() - a->mv_tap_t < 300) {
+        Uint32 now = SDL_GetTicks();
+        if (a->mv_last_tap && now - a->mv_last_tap < 400) { a->mv_center = 1; a->mv_last_tap = 0; }
+        else a->mv_last_tap = now;
+    }
+    if (i == 0 && a->mv_fn == 2) { a->mv_fid[0] = a->mv_fid[1]; a->mv_fx[0] = a->mv_fx[1]; a->mv_fy[0] = a->mv_fy[1]; }
+    a->mv_fn--;
+    a->mv_dax = a->mv_day = 0;
+    return 1;
 }
 
 /* M pressed (or the touch button): open in a cavern, say so in a town, close if up */
@@ -692,16 +832,25 @@ static void mv_draw(App *a)
     if (!a->mv_open || !a->mv_g || !a->mv_tex) return;
     Game *g = a->mv_g;
     const Map *m = g->map;
-    int s = ow / 400; if (s < 2) s = 2; if (s > 4) s = 4;
+    int s = mv_scale(a, ow);
     int top = 12 * s;
 
     /* the legend: what this map has, in priority order; as many as fit on up to two lines */
     MapViewLayout L;
-    mapview_layout(&L, 0, top, ow, oh - top - 12 * s, m->width, MAP_ROWS);
+    a->mv_bot = 12 * s;
+    mv_layout(a, &L, ow, oh);
     int pan = L.pan_x || L.pan_y;
-    MvLegend lg[16]; int nl = 0;
-    lg[nl++] = (MvLegend){ "M / ESC  BACK", {200, 200, 200}, 0, 0 };
-    if (pan) lg[nl++] = (MvLegend){ "ARROWS  PAN", {200, 200, 200}, 0, 0 };
+    MvLegend lg[18]; int nl = 0;
+    if (a->mv_touch) {
+        lg[nl++] = (MvLegend){ "X / BACK  CLOSE", {200, 200, 200}, 0, 0 };
+        lg[nl++] = (MvLegend){ "PINCH  ZOOM", {200, 200, 200}, 0, 0 };
+        if (pan) lg[nl++] = (MvLegend){ "DRAG  PAN", {200, 200, 200}, 0, 0 };
+        lg[nl++] = (MvLegend){ "DOUBLE-TAP  YOU", {200, 200, 200}, 0, 0 };
+    } else {
+        lg[nl++] = (MvLegend){ "M / ESC  BACK", {200, 200, 200}, 0, 0 };
+        lg[nl++] = (MvLegend){ "+ -  ZOOM", {200, 200, 200}, 0, 0 };
+        if (pan) lg[nl++] = (MvLegend){ "ARROWS  PAN", {200, 200, 200}, 0, 0 };
+    }
     lg[nl++] = (MvLegend){ "YOU", MV_YOU, 1, 0 };
     lg[nl++] = (MvLegend){ "DOOR", MV_DOOR, 1, 0 };
     lg[nl++] = (MvLegend){ "TOWN", MV_TOWN, 1, 0 };
@@ -724,14 +873,15 @@ static void mv_draw(App *a)
     if (mv_ann.has_belt) lg[nl++] = (MvLegend){ "BELT", MV_BELT, 2, 0 };
     if (mv_ann.has_rock) lg[nl++] = (MvLegend){ "ROCK", mv_item_col(MVI_ROCK), 1, 0 };
     if (mv_ann.has_drop) lg[nl++] = (MvLegend){ "FLOOR GIVES", mv_item_col(MVI_DROP), 1, 0 };
-    int widths[16], line[16];
+    int widths[18], line[18];
     for (int i = 0; i < nl; i++) widths[i] = statekeys_text_width(lg[i].text, s) + (lg[i].swatch ? 4 * s : 0);
     int fit = mapview_legend_fit(widths, nl, ow - 8 * s, 4 * s, 2, line);
     if (fit < 1) { fit = 1; line[0] = 0; }                     /* the way out is always shown */
     int lines = line[fit - 1] + 1;
     int bot = (lines * 9 + 3) * s;
 
-    mapview_layout(&L, 0, top, ow, oh - top - bot, m->width, MAP_ROWS);
+    a->mv_bot = bot;
+    mv_layout(a, &L, ow, oh);
     int hc = game_hero_map_col(g), hr = game_hero_map_row(g);
     if (a->mv_center) { mapview_center(&L, hc + 1, hr + 1, &a->mv_ox, &a->mv_oy); a->mv_center = 0; }
     mapview_pan(&L, &a->mv_ox, &a->mv_oy, 0, 0);          /* a resize may have changed what can pan */
@@ -774,6 +924,12 @@ static void mv_draw(App *a)
     const char *place = mv_ann.cur >= 0 ? mv_ann.world.m[mv_ann.cur].place : "";
     snprintf(buf, sizeof buf, "%s %s   HERO %d,%d   %dx%d", m->name, place, hc, hr, m->width, MAP_ROWS);
     mv_text(a, 4 * s, 3 * s, s, buf, 255, 235, 120);
+    if (a->mv_touch) {                                         /* the close button */
+        SDL_Rect r = mv_close_rect(a, ow);
+        SDL_SetRenderDrawColor(a->ren, 60, 30, 30, 255);
+        SDL_RenderFillRect(a->ren, &r);
+        mv_text(a, r.x + (r.w - statekeys_text_width("X", s)) / 2, 3 * s, s, "X", 255, 255, 255);
+    }
     int x[2] = { 4 * s, 4 * s };
     for (int i = 0; i < fit; i++) {
         int ln = line[i], y = oh - bot + (3 + 9 * ln) * s, xx = x[ln];
@@ -800,8 +956,12 @@ static int mv_key(App *a, const SDL_KeyboardEvent *k)
     int ow = 0, oh = 0;
     SDL_GetRendererOutputSize(a->ren, &ow, &oh);
     int step = 6;
+    SDL_Keycode sym = k->keysym.sym;
+    if (sym == SDLK_PLUS || sym == SDLK_EQUALS || sym == SDLK_KP_PLUS)   { mv_zoom_step_at(a, 1, ow / 2, oh / 2); return 1; }
+    if (sym == SDLK_MINUS || sym == SDLK_KP_MINUS)                       { mv_zoom_step_at(a, -1, ow / 2, oh / 2); return 1; }
     MapViewLayout L;
-    mapview_layout(&L, 0, 0, ow, oh, a->mv_g->map->width, MAP_ROWS);
+    mv_layout(a, &L, ow, oh);
+    step = L.vw / 8 > step ? L.vw / 8 : step;
     if (input_event_match(&a->in, ACT_LEFT, k))  { mapview_pan(&L, &a->mv_ox, &a->mv_oy, -step, 0); return 1; }
     if (input_event_match(&a->in, ACT_RIGHT, k)) { mapview_pan(&L, &a->mv_ox, &a->mv_oy, step, 0); return 1; }
     if (input_event_match(&a->in, ACT_UP, k))    { mapview_pan(&L, &a->mv_ox, &a->mv_oy, 0, -step); return 1; }
@@ -983,7 +1143,7 @@ static void present_frame(App *a, int sw, int sh)
         fprintf(stderr, "[video] present: %s\n", SDL_GetError());
     osd_draw(a);
     mv_draw(a);                              /* the M-key map viewer / the town note */
-    touch_draw(&a->touch, a->ren);           /* #54: over the frame, after the filter */
+    if (!a->mv_open) touch_draw(&a->touch, a->ren);   /* #54: over the frame, after the filter (the map viewer has the screen) */
 #ifdef ZEL_MENU
     if (menu_ui_open(&a->menu)) menu_ui_draw(&a->menu, &a->menu_host, a->ren);   /* #139: the menu owns the screen and the fingers */
 #endif
@@ -1321,9 +1481,29 @@ static void pump_events(App *a, Game *g)
         case SDL_CONTROLLERDEVICEREMOVED: pad_closed(a, e.cdevice.which); break;
         case SDL_FINGERDOWN: case SDL_FINGERMOTION: case SDL_FINGERUP: {
             int ow = 0, oh = 0;
-            if (SDL_GetRendererOutputSize(a->ren, &ow, &oh) == 0) touch_handle_sdl(&a->touch, &e, ow, oh);
+            if (SDL_GetRendererOutputSize(a->ren, &ow, &oh) != 0) break;
+            if (a->mv_open) { mv_finger(a, &e.tfinger, ow, oh); break; }   /* #142: the map viewer takes the fingers */
+            touch_handle_sdl(&a->touch, &e, ow, oh);
             break;
         }
+        case SDL_MOUSEWHEEL:                     /* #142: the wheel zooms the map viewer round the pointer */
+            if (a->mv_open && e.wheel.which != SDL_TOUCH_MOUSEID && e.wheel.y) {
+                int mx = 0, my = 0;
+                SDL_GetMouseState(&mx, &my);
+                int ww = 0, wh = 0, ow = 0, oh = 0;
+                SDL_GetWindowSize(a->win, &ww, &wh);
+                if (SDL_GetRendererOutputSize(a->ren, &ow, &oh) == 0 && ww > 0 && wh > 0) { mx = mx * ow / ww; my = my * oh / wh; }
+                mv_zoom_step_at(a, e.wheel.y > 0 ? 1 : -1, mx, my);
+            }
+            break;
+        case SDL_MOUSEMOTION:                    /* ...and a left-button drag pans it */
+            if (a->mv_open && e.motion.which != SDL_TOUCH_MOUSEID && (e.motion.state & SDL_BUTTON_LMASK)) {
+                int ww = 0, wh = 0, ow = 0, oh = 0;
+                SDL_GetWindowSize(a->win, &ww, &wh);
+                if (SDL_GetRendererOutputSize(a->ren, &ow, &oh) == 0 && ww > 0 && wh > 0)
+                    mv_drag(a, e.motion.xrel * ow / ww, e.motion.yrel * oh / wh);
+            }
+            break;
         case SDL_CONTROLLERBUTTONDOWN:
             touch_note_other_input(&a->touch);
             if (a->mv_open && input_pad_event_match(&a->in, ACT_PAUSE, e.cbutton.button)) mv_close(a);
@@ -1335,7 +1515,7 @@ static void pump_events(App *a, Game *g)
             break;
         case SDL_KEYDOWN:
 #ifdef __ANDROID__
-            if (e.key.keysym.sym == SDLK_AC_BACK) { a->esc_edge = 1; break; }   /* Back = pause, not quit */
+            if (e.key.keysym.sym == SDLK_AC_BACK) { if (a->mv_open) mv_close(a); else a->esc_edge = 1; break; }   /* Back = pause, not quit; closes the map */
 #endif
             touch_note_other_input(&a->touch);       /* #54: keyboard use hides the overlay */
             /* the F7 dialog owns the keyboard while it is up */

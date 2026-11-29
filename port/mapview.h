@@ -33,6 +33,13 @@ typedef struct {
 /* Fit a mw x mh map into the area (ax, ay, aw, ah) of the window. */
 void mapview_layout(MapViewLayout *L, int ax, int ay, int aw, int ah, int mw, int mh);
 
+/* Zoom (#142): the same, at a chosen `cs` window pixels per cell (cs <= 0: the fit above).  Any axis the
+ * view does not cover pans. */
+#define MAPVIEW_CS_ZOOM_MAX 96
+void mapview_layout_cs(MapViewLayout *L, int ax, int ay, int aw, int ah, int mw, int mh, int cs);
+/* One zoom step from `cs` (0 = the fit, which is `fit_cs`): dir > 0 in, < 0 out.  Returns the new cell size,
+ * at most max_cs, or 0 once it is back at (or under) the fit. */
+int  mapview_zoom_step(int cs, int dir, int fit_cs, int max_cs);
 /* v wrapped into [0, n) (n > 0). */
 int  mapview_wrap(int v, int n);
 
