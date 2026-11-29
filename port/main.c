@@ -833,18 +833,17 @@ static void window_follow_view(App *a)
 #endif
 }
 
-/* #126 step 5: the wide view runs the wide simulation.  The E the game asks for at its next map entry (game_place
- * -> game_wide_for_map, which clamps it to the map and gives boss maps and rooms 0): WIDE_E_MAX while the wide view
- * is on, 0 otherwise -- and always 0 on the engine's own paths (trace, headless), whose wide is forced off.  The
- * ring of the map the hero is on keeps the E it was entered with (every ring column in the game -- the camera, the
- * records, the shots, the fixtures -- is in that geometry), so a W press takes effect at the next map entry: a door,
- * a cave mouth, a death's restart or a state load's re-entry.  The zoom level is presentation only and never
- * changes it. */
+/* #126 step 5: the wide view runs the wide simulation.  The E the game asks for (game_place / game_wide_sync ->
+ * game_wide_for_map, which clamps it to the map and gives boss maps and rooms 0): WIDE_E_MAX while the wide view
+ * is on, 0 otherwise -- and always 0 on the engine's own paths (trace, headless), whose wide is forced off.  A map
+ * entry builds its ring at the requested E; a W press, or a state load that kept another E, re-lays the cavern
+ * the hero is in out at the end of that frame (state_frame_done -> game_relayout, docs/WIDESCREEN.md §8.5).  The
+ * zoom level is presentation only and never changes it. */
 
 /* W: the wide cavern view on / off.  The window follows the picture's shape when it is a plain window
  * (not fullscreen or maximised), so the extra width is not just letterboxed away; the cavern itself
- * is redrawn on the next frame (at once while paused).  The wide simulation follows at the next map
- * entry (wide_sim_e): in a cavern whose ring is not yet the one asked for, the OSD says so. */
+ * is redrawn on the next frame (at once while paused).  The wide simulation follows at the end of the
+ * current frame (state_frame_done); while paused, when the game steps again. */
 static void wide_toggle(App *a)
 {
     a->wide = !a->wide;
@@ -856,10 +855,9 @@ static void wide_toggle(App *a)
         return;
     }
     Game *g = &a->sh.g;
-    g->wide_req = (uint8_t)wide_sim_e(a);
-    int pending = !a->sh.in_town && g->map && g->wide != game_wide_for_map(g, g->map);   /* this map's ring is the other one */
-    fprintf(stderr, "[video] wide: %s%s\n", a->wide ? "on" : "off", pending ? " (the wide simulation follows at the next map entry)" : "");
-    statekeys_osd(&a->sk, "WIDE %s%s", a->wide ? "ON" : "OFF", pending ? " - FULL WIDTH: NEXT AREA" : "");
+    g->wide_req = (uint8_t)wide_sim_e(a);   /* the cavern's ring follows at the end of this frame (state_frame_done) */
+    fprintf(stderr, "[video] wide: %s\n", a->wide ? "on" : "off");
+    statekeys_osd(&a->sk, "WIDE %s", a->wide ? "ON" : "OFF");
     window_follow_view(a);
     PREFS_CHANGED(a);
 }
@@ -1515,7 +1513,7 @@ static void usage(void)
         "                --wide view's zoom-out levels (more rows; more rows and columns), which Z then cycles\n"
         "  --wide        the wide cavern view, MCGA only: a 16:10 picture (36 columns instead of 28) and Z's zoom-out levels, up to\n"
         "                62 x 28 cells, all live: the caverns run a 70-column ring (gameplay changes: off by default; W toggles, the\n"
-        "                ring follows at the next map entry); boss rooms, towns and menus keep the original (never with --trace)\n"
+        "                ring follows at once); boss rooms, towns and menus keep the original (never with --trace)\n"
         "  --smooth      slide the cavern or town scroll, parallax layers, hero, NPCs, enemies and shots between game steps (= --smooth=1)\n"
         "  --smooth=N    smooth scrolling mode: 0 off, 1 camera (each move slides over its own step), 2 full (enemies, shots and NPCs\n"
         "                also glide at their own pace), 3 soft (everything eases onto its cell early in the step); T cycles them\n"
@@ -2077,6 +2075,15 @@ static void state_frame_done(Shell *s)
             if (a->trace_char) a->sh.town.last_ascii = a->trace_char;
         }
     }
+    /* #126: the cavern's ring follows the request at once, here at the frame boundary (the point a state load
+     * resumes from): after a state load that kept another E (a state saved with the wide view off, or before it
+     * existed, is E 0) and after W pressed mid-cavern.  game_wide_sync re-lays the live state out (physics.c
+     * game_relayout); the engine's own paths ask for E 0 and run E 0, so they never get here with a change. */
+    if (!a->trace_f && !s->in_town && game_wide_sync(&s->g)) {
+        fprintf(stderr, "[video] wide: the cavern's ring is now %d columns (E %d)\n", ring_w(&s->g), ring_extra(&s->g));
+        smooth_reset(&a->sm);
+        a->wide_dirty = 1;
+    }
 }
 
 /* `site`: "717F" / "68ED" for the frame boundaries, else a wait loop's poll
@@ -2375,7 +2382,7 @@ static int wide_now(const App *a, const Game *g)
 /* The columns of a wide view that are past the ring are scenery only: nothing in them is simulated, so no enemy,
  * shot or lift appears there.  They are drawn a quarter darker, so the edge of the live world can be seen.  With
  * the wide simulation (#126 step 5) the ring covers the whole view and nothing is shaded; only a map that takes a
- * smaller E (MP84, MP62), or a cavern entered before W was pressed (E 0 until the next map entry), still has some. */
+ * smaller E (MP84, MP62), or a cavern whose ring has not followed W yet (paused), still has some. */
 #define SCENERY_SHADE_NUM 3     /* ...x 3/4 */
 static void shade_scenery(const Game *g, uint8_t *rgb, int w, const RenderView *rv)
 {

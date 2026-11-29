@@ -475,5 +475,9 @@ static inline uint8_t ring_peek(const Game *g, int p)
  * (WIDE_E_FOR_W: MP84 at 64 columns takes 11, MP62 at 73 takes 16), or 0 in a
  * boss map / boss room (§2.9, §7 risk 4, §8.4) */
 int  game_wide_for_map(const Game *g, const Map *m);
+/* re-lay the live cavern state out for a ring of E = e, the hero on the same map cell (physics.c, §8.5) */
+void game_relayout(Game *g, int e);
+/* apply the request to the map the hero is on at once (a state load, W mid-cavern): 1 when the ring changed */
+int  game_wide_sync(Game *g);
 
 #endif

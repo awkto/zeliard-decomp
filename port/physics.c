@@ -1256,6 +1256,91 @@ void game_place(Game *g, int col, int row, int face_left)
     enemies_load(g);
 }
 
+/* #126: re-lay the live cavern state out for a ring of E = `e` (the "relayout").  A state load keeps the E it
+ * was saved with and W flips the request mid-cavern; instead of waiting for the next map entry, the frame
+ * boundary (main.c) calls this to give the map the ring the request asks for, keeping everything else as it is.
+ * The hero stays on his map cell: his pinned column and the camera move by d = e - E, so map column
+ * scroll_col + ring column is the same cell before and after for every column both rings have.  Those columns are
+ * copied as they are (records' markers, cells under fixtures, animated cells, door arches); the others come in
+ * from the map exactly as a scrolled-in column does (ring_put_column, then the records standing in them get their
+ * markers back, as 6771/68FF do -- here with the cell under the marker saved, since up to 2 x 17 columns come in
+ * at once).  Shots, the shot pictures and the hero's drawn column move by d; a shot that is past the new ring's
+ * edges dies (col 0, as 8379 kills one leaving the window), a record past them goes dormant as one scrolled out
+ * does.  Fixtures and door arches are drawn into the new columns at once (they are drawn every frame anyway), so
+ * a picture rendered before the next step is whole.  Deterministic: a function of the state and `e`.  Never
+ * called with E 0 on both sides, so the original game (wide off) never reaches it. */
+void game_relayout(Game *g, int e)
+{
+    const int e0 = g->wide;
+    if (e == e0 || !g->map || e < 0 || e > WIDE_E_MAX) return;
+    const int w0 = RING_W_OF(e0), d = e - e0, mw = g->map->width;
+    static uint8_t old_ring[RING_CAP], old_bg[RING_CAP];
+    memcpy(old_ring, g->ring, (size_t)w0 * RING_H);
+    memcpy(old_bg, g->bg_ring, (size_t)w0 * RING_H);
+    g->wide = (uint8_t)e;
+    g->scroll_col = ((g->scroll_col - d) % mw + mw) % mw;
+    g->hero_scr_col = (uint8_t)(g->hero_scr_col + d);
+    g->hero_drawn_col += d; g->sword_blk_col += d;
+    const int w = ring_w(g);
+    uint8_t fresh[RING_STRIDE_MAX] = {0};
+    for (int c = 0; c < w; c++) {
+        int oc = c - d;
+        if (oc >= 0 && oc < w0) {
+            for (int r = 0; r < RING_H; r++) {
+                g->ring[r * w + c] = old_ring[r * w0 + oc];
+                g->bg_ring[r * w + c] = old_bg[r * w0 + oc];
+            }
+        } else {
+            ring_put_column(g, c, (g->scroll_col + c) % mw);
+            fresh[c] = 1;
+        }
+    }
+    for (int i = 0; i < g->nobj; i++) {
+        MapObj *o = &g->obj[i];
+        uint8_t rc;
+        if ((o->col >> 8) == 0xFF) {                                    /* dead: only a refused respawn's leftover ring column */
+            if (o->rcol != 0xFF) o->rcol = (o->rcol + d >= 0 && o->rcol + d < w) ? (uint8_t)(o->rcol + d) : 0xFF;
+            continue;
+        }
+        if (ai_map_col_to_ring(g, o->col, &rc)) { o->rcol = 0xFF; continue; }
+        o->rcol = rc;
+        if (!fresh[rc]) continue;
+        int p = game_ring_index(g, o->row, rc);
+        if (!(g->ring[p] & 0x80)) g->under_sprite[i] = g->ring[p];
+        g->ring[p] = (uint8_t)(0x80 | i);
+    }
+    for (int i = 0; i <= MAX_SHOTS && g->shots[i].col != 0xFF; i++) {
+        Shot *s = &g->shots[i];
+        if (!s->col) continue;
+        int nc = s->col + d;
+        s->col = (nc >= 1 && nc < w) ? (uint8_t)nc : 0;
+        int lc = s->last_col + d;
+        s->last_col = (uint8_t)(lc < 0 ? 0 : lc);
+    }
+    for (int i = 0; i < g->shot_pics; i++) g->shot_pic[i].sc = (int8_t)(g->shot_pic[i].sc + d);
+    for (int i = 0; i < g->nfix; i++) {
+        Fixture *f = &g->fix[i];
+        int rc = fixture_rcol(g, f->col);
+        if (rc >= 0 && (fresh[rc] || (rc + 1 < w && fresh[rc + 1]) || (rc + 2 < w && fresh[rc + 2]))) fixture_draw_one(g, f);
+    }
+    signs_draw(g);
+    for (int c = 0; c < w; c++)                                         /* the new columns' bg as a scroll leaves it (66F8/68A0: bg = ring) */
+        if (fresh[c]) for (int r = 0; r < RING_H; r++) g->bg_ring[r * w + c] = g->ring[r * w + c];
+}
+
+/* The E the request gives this map (game_wide_for_map), applied at once when the map's ring is the other one:
+ * game_relayout.  Not in a town, a boss map or room (they are E 0 on both sides by rule), while a screen owns
+ * the frame loop, or during a map entry's walk-in (the records are not on the ring yet; the entry already took
+ * the request, so only a W pressed during it waits for its end).  Returns 1 when the ring changed. */
+int game_wide_sync(Game *g)
+{
+    if (!g->map || g->boss_map || g->boss_room || g->status || g->tear || g->walk_in) return 0;
+    int e = game_wide_for_map(g, g->map);
+    if (e == g->wide) return 0;
+    game_relayout(g, e);
+    return 1;
+}
+
 /* The object records of the map being left are part of its image at
  * [C010] (fight.bin works on them in place); the kernel then loads the new
  * map raw to C000 over it (ARCHITECTURE.md "Maps").  Keep that memory so the

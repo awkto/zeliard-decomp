@@ -992,7 +992,8 @@ ring wider than the original's (`Game.wide` = E > 0: the wide view's simulation,
 `ZEL_RING_EXTRA`): one byte E
 comes before the two rings, which are then `36 + 2E` columns x 64 rows each.  The loaded state keeps
 the E it was saved with, whatever the loading run asks for (every ring column in it is in that
-geometry); the next map entry derives E from the request again.  With E = 0 the file is version 1,
+geometry); an interactive run then re-lays the cavern out at once for the E it asks for (`game_wide_sync`,
+docs/WIDESCREEN.md 8.5), and the next map entry derives E from the request in any case.  With E = 0 the file is version 1,
 byte for byte as before, and `--trace` refuses a version-2 state.
 
 A state is only written at a **plain `717F` / `68ED` frame boundary**, after that
