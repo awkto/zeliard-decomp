@@ -40,6 +40,7 @@ enum {                                  /* what a row is bound to (the host's sw
     MI_TOUCH_HAPTICS, MI_ORIENTATION,   /* mobile (#139 step 2): vibrate on press; portrait / landscape */
     MI_SPLIT,                           /* #143: split step (a step in two pictures, scenery first) */
     MI_FIX_FEATHER,                     /* #150: the Kioku Feather goes to the last sage */
+    MI_FAST_TALK,                       /* #148: fast shops and talk (text at once, waits faster) */
     MI_KEYS,                            /* MK_INFOLIST: the key reference (host rows) */
     MI_TEXT,                            /* MK_INFO: a fixed line of text */
     MI_COUNT

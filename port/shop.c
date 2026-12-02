@@ -250,7 +250,7 @@ static int shop_btn(Shop *s, int *cancel)
 
 /* 71DF: wait for Space or Alt.  Poll site 71EC (after idle_poll), armed on
  * entry: boundary rule -> the edges -> one tick. */
-static void shop_wait_key(Shop *s)
+static void shop_wait_key_body(Shop *s)
 {
     if (s->t) s->t->btn1_edge = s->t->btn2_edge = 0;
     wait_arm();
@@ -261,6 +261,15 @@ static void shop_wait_key(Shop *s)
         shop_tick(s);
     }
     shop_sfx(s, 0x1D);
+}
+/* #148: in_input / in_text tell the front end what the shop is doing (Shop.in_input): a wait for the player's
+ * keys (these wrappers: 71DF, 7344, the bank's entry, the sage's name entry and disk box, omoypro's wait), or the
+ * printer (706C).  Nothing in the engine reads them: they only steer the real-time pacing of --fast-talk. */
+static void shop_wait_key(Shop *s)
+{
+    s->in_input++;
+    shop_wait_key_body(s);
+    s->in_input--;
 }
 
 /* ------------------------------------------------------- the text box 706C */
@@ -415,7 +424,7 @@ static unsigned glyph_cycles(const Shop *s, uint8_t c, int plain)
 
 /* 0x706C  Print until an opcode: returns 0 on a 0x00 byte, or the byte after
  * 0xFF (0xFF 0xFF = leave the shop). */
-static uint8_t print_text(Shop *s)
+static uint8_t print_text_body(Shop *s)
 {
     shop_burn(s, 12 + word_scan_cycles(s, s->tp));              /* 706C..707F: the first word's 7224 */
     if (s->tx + word_width(s, s->tp) >= TEXT_WRAP) box_newline(s);
@@ -445,13 +454,20 @@ static uint8_t print_text(Shop *s)
     }
     return 0xFF;
 }
+static uint8_t print_text(Shop *s)
+{
+    s->in_text++;
+    uint8_t r = print_text_body(s);
+    s->in_text--;
+    return r;
+}
 
 /* print a C string through the same box (the shops do this for names/numbers).
  * The original points [FF4C] at the bytes and calls the printer 706C, so every
  * byte costs the printer's 6-tick wait (7084) -- including the terminator it
  * reads before stopping -- and the animation clock ([FF50], STICK 027F) runs
  * for all of them. */
-static void print_str(Shop *s, const char *str)
+static void print_str_body(Shop *s, const char *str)
 {
     shop_burn(s, 12 + 2 + 22 * (unsigned)strlen(str) + 20);     /* 706C..707F: the string is one word to 7224 */
     for (const char *p = str; *p; p++) {
@@ -468,6 +484,12 @@ static void print_str(Shop *s, const char *str)
         if (!s->mute && c != ' ') shop_sfx(s, 5);        /* 7135..7145: the same printer */
     }
     shop_wait(s, 6);                                            /* the terminating byte */
+}
+static void print_str(Shop *s, const char *str)
+{
+    s->in_text++;
+    print_str_body(s, str);
+    s->in_text--;
 }
 
 static void print_name(Shop *s, int id)
@@ -580,7 +602,7 @@ static void menu_cursor_slide(Shop *s, int row, int dir)
  * -> int 61h U/D.  A move runs its 40-tick animation (no boundary inside) and
  * goes straight back to the poll, so a held direction repeats every 40 ticks:
  * the original has no release debounce here.  Anything else is one tick. */
-static int menu_select(Shop *s, int *cursor)
+static int menu_select_body(Shop *s, int *cursor)
 {
     if (s->t) s->t->btn1_edge = s->t->btn2_edge = 0;
     int row = *cursor;
@@ -624,6 +646,13 @@ static int menu_select(Shop *s, int *cursor)
     *cursor = row;
     s->in_menu = 0;
     return 1;
+}
+static int menu_select(Shop *s, int *cursor)
+{
+    s->in_input++;
+    int r = menu_select_body(s, cursor);
+    s->in_input--;
+    return r;
 }
 
 /* 0x74D3  the two-line Yes/No list; 1 = Yes */
@@ -1335,7 +1364,7 @@ static uint32_t bank_adjust(uint32_t v, uint32_t max, uint8_t dirs)
  * The release cannot be seen inside the wait: under --trace the input changes
  * only at a boundary, and there is none inside it (on either side).
  * Returns 1 with the amount in *out, 0 when cancelled (or the run ended). */
-static int bank_enter_amount(Shop *s, int withdraw, uint32_t *out)
+static int bank_enter_amount_body(Shop *s, int withdraw, uint32_t *out)
 {
     Game *g = s->g;
     uint32_t amt = 0;                                           /* A295 / A42A [AD29]:[AD2A] = 0 */
@@ -1356,6 +1385,13 @@ static int bank_enter_amount(Shop *s, int withdraw, uint32_t *out)
         s->bank_delay = s->bank_delay ? (uint8_t)(s->bank_delay - 1) : 1;  /* A30D..A314 */
     }
     return 0;
+}
+static int bank_enter_amount(Shop *s, int withdraw, uint32_t *out)
+{
+    s->in_input++;
+    int r = bank_enter_amount_body(s, withdraw, out);
+    s->in_input--;
+    return r;
 }
 
 /* A385..A3C8 / A541..A583: "One gold" or "Your balance is N golds."; the
@@ -1619,7 +1655,7 @@ static int kenj_release_wait(Shop *s, uint8_t bit)
  * then int 61h: R/L move the cursor (and wait for the release), U/D move the
  * file list exactly like menu_select (a 40-tick slide or scroll, no boundary
  * inside, repeating while held). */
-static int kenj_name_edit(Shop *s)
+static int kenj_name_edit_body(Shop *s)
 {
     Town *t = s->t;
     if (t) { t->last_ascii = 0; t->btn1_edge = t->btn2_edge = 0; }   /* A55E..A56D (FF74 = FF: text entry) */
@@ -1667,6 +1703,13 @@ static int kenj_name_edit(Shop *s)
     }
     return 1;
 }
+static int kenj_name_edit(Shop *s)
+{
+    s->in_input++;
+    int r = kenj_name_edit_body(s);
+    s->in_input--;
+    return r;
+}
 
 /* A427 kenj_pick_name: 1 = a name is in FF6C, 0 = cancelled (CF=1) */
 static int kenj_pick_name(Shop *s)
@@ -1701,7 +1744,7 @@ static int kenj_pick_name(Shop *s)
  * (0x4C,0x50), then FF1D is cleared and a bare busy-wait spins until it is set
  * (a Space edge; no idle_poll, no poll site) before [2028] puts the rect back
  * and the text box is cleared again. */
-static void sage_disk_error(Shop *s)
+static void sage_disk_error_body(Shop *s)
 {
     enum { RX = 64, RY = 0x49, RW = 200, RH = 0x26 };
     static uint8_t keep[RW * RH];
@@ -1719,6 +1762,12 @@ static void sage_disk_error(Shop *s)
     if (s->t) s->t->btn1_edge = 0;                              /* A8E5 */
     for (int r = 0; r < RH; r++) memcpy(s->fb + (RY + r) * TEXT_W + RX, keep + r * RW, RW);   /* A8F2 */
     win_fill(s, 0xFF, 0x0D, 0x60, 0x36, 0x37);            /* A8FF: the text box again */
+}
+static void sage_disk_error(Shop *s)
+{
+    s->in_input++;
+    sage_disk_error_body(s);
+    s->in_input--;
 }
 
 static void sage_action(Shop *s, uint8_t op)
@@ -1996,7 +2045,7 @@ static void bank_entry(Shop *s)
  * town.bin.  [49] != 0 is the ending instead (A05A..A0A9: enddemo.bin over
  * town.bin, never to return): the port asks main() to run cutscene_ending
  * and stop (shop_exit_request), the way `--ending` does. */
-static void omoy_wait(Shop *s)
+static void omoy_wait_body(Shop *s)
 {
     if (s->g->jashiin_defeated) {
         fprintf(stderr, "[omoya] [49] is set: starting the ending (omoypro A05A..A0A9)\n");
@@ -2010,6 +2059,12 @@ static void omoy_wait(Shop *s)
         if (!s->t || s->t->btn1_edge) break;                    /* A04E test [FF1D] */
         shop_tick(s);
     }
+}
+static void omoy_wait(Shop *s)
+{
+    s->in_input++;
+    omoy_wait_body(s);
+    s->in_input--;
 }
 
 void shop_loop(Shop *s)

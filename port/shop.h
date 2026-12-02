@@ -98,6 +98,9 @@ typedef struct Shop {
      * drive it without guessing at key timings. */
     int      in_menu;               /* 1 while 7344 menu_select owns the loop */
     int      menu_row, menu_n;      /* the cursor row and the visible row count */
+    /* #148 (--fast-talk): what the shop is doing, for the front end's pacing only -- the engine never reads them.
+     * in_input > 0 while a loop waits for the player (71DF, 7344, ...); in_text > 0 while the printer 706C runs. */
+    int      in_input, in_text;
     ShopHook hk;                    /* the [A002] idle hook's state */
     /* bankpro's own variables (src/shops.c bank_*) */
     uint8_t  bank_business;         /* AD23: exchanged/deposited/withdrew/checked this visit */

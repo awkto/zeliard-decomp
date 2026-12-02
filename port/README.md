@@ -52,9 +52,9 @@ keyboard: once for the fight, once for the reward the map hands back afterwards
 ```
 cd port
 make                 # port/zeliard (SDL2 if pkg-config/sdl2-config finds it, else headless) + 16 test binaries
-make test            # physics (194) + combat/AI (256) + town (176) + boss (642) + shop (200)
+make test            # physics (194) + combat/AI (256) + town (176) + boss (642) + shop (205)
                      #   + status (93) + playthrough (207) + audio (412) + cutscene (52)
-                     #   + video (198) + config (157) + sync (144) + mapview (113) + smooth (226) = 3070 assertions.  Needs no game files:
+                     #   + video (198) + config (164) + sync (144) + mapview (113) + smooth (226) = 3082 assertions.  Needs no game files:
                      #   every binary skips its data half when zeliard/ is not there.
 make verify          # 235 headless renders diffed against the DOSBox captures in docs/screenshots/,
                      #   plus the gd decoders vs tools/grp2png.py over all 31 intro/ending resources
@@ -362,6 +362,10 @@ keeps the old pair, and `pad.menu` / `pad.pause` in `zeliard.ini` rebind either.
 | Space (or X, Enter) | select / advance the text a page |
 | C (or Alt) | cancel — the same as picking "Go outside" |
 
+The shops and sages print their text a glyph at a time and pause for their animations, as the
+original does.  **Fast shops & talk** (below, under Fixes) puts a page up at once and runs the
+waits faster.
+
 ### The in-game menu (Esc)
 
 Issue #139 step 1 (`menu.c`, `menu_sdl.c`, `menufont.c`; design in `docs/INGAME_MENU.md`).
@@ -377,14 +381,14 @@ quits while it is up.  Pages:
 | Display | Filter (F3), Zoom (Z: on / off, or the four levels in the wide view), Widescreen (W), Smooth scrolling (T), Split step (#143), Aspect (4:3 / 1:1, live), Fullscreen (F11, desktop only), Orientation (Portrait / Landscape, mobile only, live), Video driver (*next start*) |
 | Audio | Music (F1), Sound effects (F2), Sound device (AdLib / PC speaker / Tandy, *next start*) |
 | Game | Speed 0-9 (the F9 digit, live and, like F9, not saved), and the attack shortcuts |
-| Fixes | opt-in fixes of the original's own bugs (#144), all off by default: Feather to last sage (#150, below) |
+| Fixes | opt-in fixes of the original's own bugs and changes to its pacing (#144), all off by default: Feather to last sage (#150), Fast shops & talk (#148), both below |
 | Controls | desktop: every action and its keys, generated from the live binding table (so a `key.*` rebinding shows); mobile: on-screen controls Auto / On / Off, size, opacity, vibrate on press |
 | Map | the M viewer (caverns only) |
 | Quit | *Quit the game?* — *No, keep playing* first, then *Yes, quit* |
 
 Every row calls the function its hotkey calls, so a change applies at once and is remembered in
 `zeliard.ini` exactly as the hotkey's is (at exit); the menu's own additions are `touch=auto|on|off`
-plus `touch.size` / `touch.opacity` / `touch.haptics` / `orientation=portrait|landscape` and `fix_feather` when changed there, and a video driver or sound device picked for
+plus `touch.size` / `touch.opacity` / `touch.haptics` / `orientation=portrait|landscape`, `fix_feather` and `fast_talk` when changed there, and a video driver or sound device picked for
 the next start.  Two layouts, `--menu-layout desktop|mobile` (Android defaults to mobile):
 
 * **desktop**: a compact centred panel, the hotkey next to each row, ◂ value ▸ choices; arrows /
@@ -421,6 +425,28 @@ so the harness never sees a fix unless the flag is given.
   walks back to an earlier sage still flies to the furthest one: "last" means last in game order,
   not most recent.  The death return reads the same `[C5]` and stays as the original has it.
   `--sages HH` sets `[E5]` for a test save.
+* **Fast shops & talk** (`--fast-talk`, `fast_talk=0/1`; #148).  Not a bug: the original's pace.
+  A shop or a sage prints its text a glyph every 6 ticks of the 236.7 Hz clock (25 ms), so a
+  page takes several seconds, and the walk-ins, the inn's night, the smith's hammer, the church's
+  heal, the bank's coin count and the pauses between lines are timed waits.  With this on:
+  * the text appears a page at once: the printer (706C) runs without waiting and without drawing,
+    and the page is shown at the next place the original waits for a key (the red page mark, a
+    menu, the last line).  The player still presses to turn each page, and a press must still be
+    a new one, so a key held from the last page does not skip the next;
+  * the shop's other waits, its animations and the dissolves (`[2040]`, into and out of a shop
+    and into a cavern) run 4 times as fast;
+  * the waits for a key keep their speed: the menu cursor's slide and a held direction's repeat
+    (7344), the bank's amount entry and the sage's name entry are as the original has them.
+
+  The town's own talk (an NPC's box) is already put up whole by the original (town.bin 6478 has
+  no per-glyph wait), so only the shops and sages change.  It is pacing only: **the engine runs
+  every tick and every frame it runs without it**.  Every tick still steps the shop's `[A002]`
+  hook, whose portrait blinks call `krn_random`, and the trace's frame count is the same.  So the
+  random number stream, `[FF50]`, every price, the stock and the outcome of every choice are the
+  original's; only the real-time waits between those frames shrink (shop_pace, side_town and
+  town_present in main.c, steered by `Shop.in_text` / `Shop.in_input`).  Under `--trace` and
+  headless the toggle changes nothing at all: the 86 scenarios give byte-identical traces and
+  PNGs with and without `--fast-talk`.  The glyphs' blips come at once and collapse into one.
 
 ### Save states (anywhere the game is not in a menu)
 
@@ -1086,7 +1112,7 @@ scroll_row 61).  The map header's own start (26,16) is a different entry; use
   `or byte [si+5],0x20` — never sets it while still taking the hit; and MAO2's
   phase-1 draws on the real MPA0 — exactly two `KRN_RANDOM` per teleport, the side
   from AL bit 0 (`A483`) and the throw/cast variant from AL bit 7 (`A3EC`) (#61).
-* `test_shop.c` — 200 assertions: the font metrics and `format_number`; the
+* `test_shop.c` — 205 assertions: the font metrics and `format_number`; the
   STDPLY record and the page <-> Game mapping; the NAME.USR round trip (exactly
   256 bytes); **all nine rows of both the armour and the drug price tables**
   read out of the overlays and compared with docs/TOWN.md §7; the shield
@@ -1103,7 +1129,9 @@ scroll_row 61).  The map header's own start (26,16) is a different entry; use
   cap and `LEVEL_TABLE` tables, `kenj_assess`'s four thresholds, the level-up
   (level 0 + 120 EXP -> level 1, 120/120 LIFE, 70 EXP left) and the one-level
   clamp; and the first-visit spell + `[E5]` bit (Yasmin teaches spell 1, Marid
-  teaches none).
+  teaches none); and the phases `--fast-talk` paces by (#148): a church visit has
+  boundaries while the printer runs, while a key is awaited (a page wait inside the
+  printer counts as a key wait) and in the heal, and `in_text` / `in_input` are 0 after it.
 * `test_town.c` — 176 assertions: the mrmp header, doors, cave record, exits, NPCs,
   walker range and dialogue; the mpat block list; the walk/scroll model and the block
   list; the door ±1 window; the edge exit; NPC markers, the type-1 walker's 2-frame
@@ -1248,7 +1276,7 @@ scroll_row 61).  The map header's own start (26,16) is a different entry; use
     music, preemption, a score change mid-effect, AX=3 pause, F1, the `FF24` fade) and
     all 65 `SNDJR` effects on their own match those hashes.  When python3 with Unicorn
     is installed (`ZEL_PYTHON=...`) the oracle is also run live from the test.
-* `test_config.c` — 157 assertions over the settings file (#42, the smooth modes #138, the `touch=`, `touch.haptics` and `orientation` keys #139, `split_step` #143, `fix_feather` #150), the attack-shortcut pulse machine and the in-game menu's model, layout and font (#139: navigation, wrapping choices, sliders, disabled rows, the confirm page, the desktop and mobile rows and layouts, hit-testing): the sentinels
+* `test_config.c` — 164 assertions over the settings file (#42, the smooth modes #138, the `touch=`, `touch.haptics` and `orientation` keys #139, `split_step` #143, `fix_feather` #150, `fast_talk` #148), the attack-shortcut pulse machine and the in-game menu's model, layout and font (#139: navigation, wrapping choices, sliders, disabled rows, the confirm page, the desktop and mobile rows and layouts, hit-testing): the sentinels
   `config_init` leaves, a full `key=value` parse, the lines it ignores (junk, a
   bare `=`, an unknown key, a bad boolean) and the whitespace/CRLF trimming, the
   `on`/`off`/`true`/`no` spellings, a lossless render+parse round trip, the atomic

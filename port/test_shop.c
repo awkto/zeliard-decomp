@@ -46,8 +46,22 @@ static int shop_playfield_zeros(const Shop *s)
     for (int y = 14; y < 158; y++) for (int x = 48; x < 272; x++) z += fb[y * 320 + x] == 0;
     return z;
 }
+/* #148: what the shop said it was doing at each boundary (Shop.in_text / in_input, --fast-talk's pacing) */
+static int PH_TEXT, PH_INPUT, PH_OTHER, PH_NEG, PH_TEXT_INPUT;
+static const Shop *PH_SHOP;
+static void phase_note(const Town *t)
+{
+    const Shop *s = t->shop;
+    if (!s || t->dsv_pic) return;
+    PH_SHOP = s;
+    if (s->in_text < 0 || s->in_input < 0) PH_NEG++;
+    if (s->in_input) { PH_INPUT++; if (s->in_text) PH_TEXT_INPUT++; }
+    else if (s->in_text) PH_TEXT++;
+    else PH_OTHER++;
+}
 static void present(Town *t)
 {
+    phase_note(t);
     if (t->dsv_pic) {
         if (!t->shop) {
             DSV_TOWN++;
@@ -320,6 +334,25 @@ static void t_church(void)
     run_shop(1, SHOP_CHURCH, script, 3);
     CHECK(memcmp(G.magic_count, G.magic_max, 7) == 0,
           "a second visit at full LIFE restores the magic charges instead");
+}
+
+/* #148 --fast-talk steers the real-time pacing by Shop.in_text (the printer 706C) and Shop.in_input (a loop waiting
+ * for the keys).  A church visit has all three kinds of boundary: the text, the page wait (71DF inside the printer:
+ * a key wait wins), and the heal's +8 every 20 ticks (neither).  The counters come back to 0, and the visit's
+ * outcome is the one t_church checks. */
+static void t_fast_phases(void)
+{
+    static const Step script[] = {{0, 0, 600}, {0, 1, 1}, {0, 0, 600}};
+    fresh_player();
+    G.hp = 8;
+    PH_TEXT = PH_INPUT = PH_OTHER = PH_NEG = PH_TEXT_INPUT = 0; PH_SHOP = NULL;
+    run_shop(1, SHOP_CHURCH, script, 3);
+    CHECK(PH_TEXT > 10 && PH_INPUT > 10 && PH_OTHER > 10, "church boundaries: %d printing, %d waiting for a key, %d neither",
+          PH_TEXT, PH_INPUT, PH_OTHER);
+    CHECK(PH_TEXT_INPUT > 0, "a key wait inside the printer counts as a key wait (%d boundaries)", PH_TEXT_INPUT);
+    CHECK(PH_NEG == 0 && PH_SHOP && PH_SHOP->in_text == 0 && PH_SHOP->in_input == 0,
+          "in_text / in_input never go below 0 and are 0 after the visit");
+    CHECK(G.hp == G.max_hp, "the visit still heals (%u/%u)", G.hp, G.max_hp);
 }
 
 /* ---------------------------------------------------------- the dissolve */
@@ -716,7 +749,7 @@ int main(int argc, char **argv)
         {"price tables", t_prices}, {"buy sword", t_buy_sword}, {"buy shield", t_buy_shield},
         {"drug shop", t_drug}, {"church", t_church}, {"inn", t_inn}, {"bank", t_bank},
         {"sage tables", t_sage_tables}, {"sage visit", t_sage_visit}, {"sage record", t_sage_record},
-        {"[A002] hooks", t_hooks}, {"dissolve", t_dissolve}, {"text effects", t_text_effects},
+        {"[A002] hooks", t_hooks}, {"dissolve", t_dissolve}, {"fast-talk phases", t_fast_phases}, {"text effects", t_text_effects},
     };
     for (size_t i = 0; i < sizeof tests / sizeof tests[0]; i++) {
         int before = fails;

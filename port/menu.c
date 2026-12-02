@@ -77,9 +77,10 @@ static const MenuItem p_game[] = {
     { MK_INFO,   MI_TEXT,  0, "Fast-forward",  0, 0, 0, 0, M, NULL, "hold FF" },
     { MK_BACK,   MI_NONE,  0, "Back",          0, 0, 0, 0, 0, "Esc", NULL },
 };
-/* #144: the original's own bugs, each fixed only when asked for (off = the original) */
+/* #144: the original's own bugs, each fixed only when asked for, and opt-in changes to its pacing (off = the original) */
 static const MenuItem p_fixes[] = {
     { MK_TOGGLE, MI_FIX_FEATHER, 0, "Feather to last sage", 0, 0, 1, 1, 0, NULL, NULL },
+    { MK_TOGGLE, MI_FAST_TALK,   0, "Fast shops & talk",    0, 0, 1, 1, 0, NULL, NULL },
     { MK_BACK,   MI_NONE,        0, "Back",                 0, 0, 0, 0, 0, "Esc", NULL },
 };
 static const MenuItem p_controls[] = {

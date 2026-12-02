@@ -290,12 +290,12 @@ static void t_autoatk(void)
 
 /* ------------------------------------------------------- the in-game menu (#139) */
 /* A fake front end: a few settings as plain ints, an action log. */
-static struct { int filter, zoom, wide, split, feather, music, speed, tsize, haptics, quit, saved, load_slot, map_ok, acts; char last[32]; } fh;
+static struct { int filter, zoom, wide, split, feather, fast, music, speed, tsize, haptics, quit, saved, load_slot, map_ok, acts; char last[32]; } fh;
 static int fh_get(void *c, int id, int arg)
 {
     (void)c; (void)arg;
     switch (id) {
-    case MI_FILTER: return fh.filter; case MI_ZOOM: return fh.zoom; case MI_WIDE: return fh.wide; case MI_SPLIT: return fh.split; case MI_FIX_FEATHER: return fh.feather;
+    case MI_FILTER: return fh.filter; case MI_ZOOM: return fh.zoom; case MI_WIDE: return fh.wide; case MI_SPLIT: return fh.split; case MI_FIX_FEATHER: return fh.feather; case MI_FAST_TALK: return fh.fast;
     case MI_MUSIC: return fh.music; case MI_SPEED: return fh.speed; case MI_TOUCH_SIZE: return fh.tsize; case MI_TOUCH_HAPTICS: return fh.haptics;
     default: return 0;
     }
@@ -304,7 +304,7 @@ static void fh_set(void *c, int id, int arg, int v)
 {
     (void)c; (void)arg;
     switch (id) {
-    case MI_FILTER: fh.filter = v; break; case MI_ZOOM: fh.zoom = v; break; case MI_WIDE: fh.wide = v; break; case MI_SPLIT: fh.split = v; break; case MI_FIX_FEATHER: fh.feather = v; break;
+    case MI_FILTER: fh.filter = v; break; case MI_ZOOM: fh.zoom = v; break; case MI_WIDE: fh.wide = v; break; case MI_SPLIT: fh.split = v; break; case MI_FIX_FEATHER: fh.feather = v; break; case MI_FAST_TALK: fh.fast = v; break;
     case MI_MUSIC: fh.music = v; break; case MI_SPEED: fh.speed = v; break; case MI_TOUCH_SIZE: fh.tsize = v; break; case MI_TOUCH_HAPTICS: fh.haptics = v; break;
     default: break;
     }
@@ -416,12 +416,19 @@ static void t_menu(void)
     goto_row(&m, "Fixes"); menu_nav(&m, &FH, MN_OK);
     {
         int ff = row_of(&m, "Feather to last sage");
-        ck(menu_page(&m) == MP_FIXES && !strcmp(menu_page_title(MP_FIXES), "Fixes") && ff == 0 && m.nrows == 2 && m.row[ff].v == 0,
-           "Fixes: the Feather to last sage toggle (off) and Back");
+        ck(menu_page(&m) == MP_FIXES && !strcmp(menu_page_title(MP_FIXES), "Fixes") && ff == 0 && m.nrows == 3 && m.row[ff].v == 0,
+           "Fixes: the Feather to last sage toggle (off), Fast shops & talk and Back");
         menu_nav(&m, &FH, MN_OK);
         ck(fh.feather == 1 && m.row[ff].v == 1, "Enter turns the feather fix on through the host");
         menu_nav(&m, &FH, MN_OK);
         ck(fh.feather == 0, "...and off again");
+        /* #148: Fast shops & talk, the next row, a toggle through the host that leaves the feather alone */
+        int ft = row_of(&m, "Fast shops & talk");
+        ck(ft == ff + 1 && m.row[ft].v == 0, "Fixes: Fast shops & talk is the second row, off");
+        goto_row(&m, "Fast shops & talk"); menu_nav(&m, &FH, MN_OK);
+        ck(fh.fast == 1 && m.row[ft].v == 1 && fh.feather == 0, "Enter turns fast shops and talk on through the host");
+        menu_nav(&m, &FH, MN_OK);
+        ck(fh.fast == 0, "...and off again");
     }
     menu_nav(&m, &FH, MN_BACK);
     /* Controls: the key reference from the host, no touch rows on the desktop */
@@ -529,6 +536,13 @@ static void t_menu(void)
        "fix_feather is a boolean");
     config_render(&c, buf, sizeof buf);
     ck(strstr(buf, "fix_feather=1\n") != NULL, "fix_feather=1 is written back");
+    /* #148: fast_talk, a boolean, unset (off) by default and not written until set */
+    ck(c.fast_talk == -1 && strstr(buf, "fast_talk") == NULL, "fast_talk starts unset and is not written");
+    ck(config_set(&c, "fast_talk", "yes") == 1 && c.fast_talk == 1 && config_set(&c, "fast_talk", "maybe") == 0 && c.fast_talk == 1,
+       "fast_talk is a boolean");
+    config_render(&c, buf, sizeof buf);
+    ck(strstr(buf, "fast_talk=1\n") != NULL, "fast_talk=1 is written back");
+    { Config z; config_init(&z); config_parse(&z, "fast_talk=off\n"); ck(z.fast_talk == 0, "fast_talk=off is 0"); }
 }
 
 int main(void)
