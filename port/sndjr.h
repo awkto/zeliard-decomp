@@ -40,6 +40,8 @@ void sndjr_free(SndJr *s);
 void sndjr_tick(SndJr *s, int *request);
 /* FF27 */
 void sndjr_enable(SndJr *s, int on);
+/* #155: silence the running effect now and free the driver (audio_sfx_pace's cut) */
+void sndjr_cut(SndJr *s);
 int  sndjr_entry(const SndJr *s, int id, int *prio, unsigned *t0, unsigned *t1, unsigned *durtab);
 
 #endif

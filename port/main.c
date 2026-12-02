@@ -1,5 +1,6 @@
 /* main.c — SDL2 shell (or headless PNG dumper) for the Zeliard port scaffold. */
 #include <stdio.h>
+#include <stdarg.h>
 #include <stdlib.h>
 #include <ctype.h>
 #include <string.h>
@@ -96,7 +97,9 @@ typedef struct {
     double   frame_ms;                  /* SPEED_FRAME_MS(speed): follows FF33 live (F9, --speed) */
     uint64_t   sp_b;                      /* #133: a shop's real-time clock: the performance counter at shop tick sp_n */
     unsigned sp_n;
-    int      sp_mult;                   /* #148: the speed-up sp_b/sp_n were taken at (1, or FAST_TALK_MULT in a --fast-talk wait); 0 = none yet */
+    int      sp_rate;                   /* #148/#156: the rate sp_b/sp_n were taken at (the --fast-talk phase's times fast-forward's); 0 = none yet */
+    int      fast_pic;                  /* #155: town_draw is drawing the fast printer's glyph (split_out defers it) */
+    int      pic_pend;                  /* #155: a picture is in the texture, to go out once a display refresh has passed (frame_wait_to) */
     int      speed;                     /* FF33: 1 fastest .. 10 slowest, loader default 5 */
     SpeedDlg spd;                       /* F9 "Speed change" (#116) */
     int      speed_req;
@@ -300,6 +303,25 @@ static void title_apply(App *a);
  * effects would only trail behind the action. */
 #define TURBO_MULT 6
 #define TURBO_SHOW 3
+/* #156 test hook: ZEL_LAT_LOG=FILE writes one line per key edge (K), engine step (S: the input it read), present (P:
+ * F a new picture, H a held one, with how long SDL_RenderPresent blocked) and fast-forward change (T), each with the
+ * ms since start, so a script can measure key -> picture latency and the step cadence around a fast-forward hold. */
+static FILE *lat_f;
+static int lat_held;                    /* present_hold is presenting */
+static double lat_t0;
+static double lat_now(void) { return (double)SDL_GetPerformanceCounter() * 1000.0 / (double)SDL_GetPerformanceFrequency(); }
+static void lat_log(const char *fmt, ...)
+{
+    if (!lat_f) return;
+    if (lat_t0 == 0) lat_t0 = lat_now();
+    va_list ap;
+    va_start(ap, fmt);
+    fprintf(lat_f, "%.3f ", lat_now() - lat_t0);
+    vfprintf(lat_f, fmt, ap);
+    va_end(ap);
+    fputc('\n', lat_f);
+}
+
 static void turbo_poll(App *a)
 {
     int on = 0;
@@ -308,7 +330,7 @@ static void turbo_poll(App *a)
         on = input_key_down(&a->in, ACT_TURBO, 0, k, 0) || input_pad_down(&a->in, ACT_TURBO, a->pad)
           || touch_turbo_held(&a->touch);
     }
-    if (on != a->turbo) { a->turbo = on; a->turbo_n = 0; a->clock_reset = 1; audio_set_turbo(on ? TURBO_MULT : 1); }
+    if (on != a->turbo) { a->turbo = on; a->turbo_n = 0; a->clock_reset = 1; audio_set_turbo(on ? TURBO_MULT : 1); lat_log("T %d", on); }
 }
 /* true when this frame's picture is not to be drawn */
 static int turbo_skip(App *a)
@@ -1208,7 +1230,9 @@ static void present_hold(App *a, int dump)
 {
     int z = a->zoomable;
     a->zoomable = a->pf_zoom;
+    lat_held = 1;
     present_out(a, a->pf_w, a->pf_h, dump);
+    lat_held = 0;
     a->zoomable = z;
 }
 #ifdef HAVE_SDL
@@ -1316,6 +1340,7 @@ static void present_out(App *a, int sw, int sh, int dump)
     int dw = sw, dh = sh;
     int zoomed = a->zoom == ZOOM_CROP && a->zoomable;
     a->pres_pc = SDL_GetPerformanceCounter();
+    a->pic_pend = 0;                         /* #155: whatever is in the texture is going out now */
     if (!a->square) video_display_size(a->video, &dw, &dh);
     {   /* the wide cavern frame (#126) is wider (and at the zoom-out levels taller) than its driver's screen: same pixel shape, more of them */
         int vw0, vh0;
@@ -1363,7 +1388,8 @@ static void present_out(App *a, int sw, int sh, int dump)
 #else
     (void)dump;
 #endif
-    SDL_RenderPresent(a->ren);
+    if (lat_f) { double t = lat_now(); SDL_RenderPresent(a->ren); lat_log("P %c %.3f", lat_held ? 'H' : 'F', lat_now() - t); }
+    else SDL_RenderPresent(a->ren);
 }
 
 #ifndef __EMSCRIPTEN__
@@ -1816,6 +1842,7 @@ static void pump_events(App *a, Game *g)
 #endif
             break;
         case SDL_KEYDOWN:
+            if (!e.key.repeat) lat_log("K %d 1", (int)e.key.keysym.sym);
 #ifdef __ANDROID__
             if (e.key.keysym.sym == SDLK_AC_BACK) { if (a->mv_open) mv_close(a); else a->esc_edge = 1; break; }   /* Back = pause, not quit; closes the map */
 #endif
@@ -2194,6 +2221,12 @@ static void frame_wait_to(App *a, Game *g, Uint64 *next, Uint64 *stop)
             double slot = vs_slot(a);
             if (slot > 0) due = smooth_frame_due(deadline_ms(*stop), slot, SM_EPS_MS);
         }
+#ifndef __EMSCRIPTEN__
+        if (a->pic_pend && a->ren && a->pf_w > 0 && (double)(now - a->pres_pc) * 1000.0 / (double)freq >= a->disp_ms - 0.5) {
+            present_hold(a, 1);                  /* #155: the fast printer's latest glyphs, once a refresh */
+            continue;
+        }
+#endif
         if (due) break;
         Uint64 rem = (*stop - now) * 1000 / freq;
         int sm_drew = (a->scene == 1 || a->scene == 2) && g && smooth_tick(a, g, *next, frame_period_ms(a, a->frame_ms));
@@ -2242,6 +2275,7 @@ static Uint64 frame_clock_base(App *a, const Uint64 *next)
     Uint64 freq = SDL_GetPerformanceFrequency(), now = SDL_GetPerformanceCounter();
     int reset = a->clock_reset;
     a->clock_reset = 0;
+    audio_sfx_pace(0);                  /* #155: a frame that is not a shop's: the effects go to the driver as the game makes them */
     return (*next == 0 || reset || now > *next + (a->turbo ? 0 : freq)) ? now : *next;
 }
 
@@ -2397,8 +2431,8 @@ static void usage(void)
         "                Start the status screen, Back the menu (on by default on Android, off elsewhere; modern_controls=)\n"
         "  --fix-feather the Kioku Feather returns the hero to the furthest sage he has spoken to, not always to Muralla\n"
         "                as the original does (gameplay change, off by default; fix_feather= in the config, the menu's Fixes page)\n"
-        "  --fast-talk   shops and sages print a page of text at once (the keys still turn the pages), and their\n"
-        "                animations, timed pauses and the dissolves run 4x faster; prices, stock and every outcome\n"
+        "  --fast-talk   shops and sages type their text 3x as fast, a blip for every letter (the keys still turn\n"
+        "                the pages), and their animations, timed pauses and the dissolves run 4x faster; prices, stock and every outcome\n"
         "                are the original's (real-time pacing only; fast_talk= in the config, the menu's Fixes page)\n"
         "  --video M   render through one of the five original drivers:\n"
         "              mcga (default) cga cga2 ega hgc tandy — the RESOURCE.CFG\n"
@@ -3091,7 +3125,7 @@ static void cutscene_present(Cutscene *c)
     present_frame(a, vw, vh);
     static Uint64 next = 0;
     Uint64 now = SDL_GetPerformanceCounter(), freq = SDL_GetPerformanceFrequency();
-    if (next == 0 || now > next + freq) next = now;
+    next = frame_clock_base(a, &next);   /* #156: as the game's frames: no fast-forward debt, a new start when it begins or ends */
     next += (Uint64)(frame_period_ms(a, CS_FRAME_MS) / 1000.0 * (double)freq);
 #ifdef __EMSCRIPTEN__
     int slept = 0;
@@ -3198,24 +3232,36 @@ static int run_cutscenes(App *a, const char *dir)
  * krn_random calls (the portraits' blinks), [FF50], the trace's frame count -- only the waits between them shrink.
  *   0  as the original: the toggle is off, or a loop is waiting for the player's keys (Shop.in_input: 71DF, 7344,
  *      the bank's and the sage's entries), whose cursor slides and key repeats keep their speed;
- *   1  the printer 706C outside any key wait (Shop.in_text): no wait and no picture, so the page is on screen at
- *      the next wait for a key (a page mark, a menu), the glyph blips collapse into one;
+ *   1  the printer 706C outside any key wait (Shop.in_text): FAST_TEXT_MULT times faster.  It still types: every
+ *      glyph is drawn at its own tick (a picture goes out at most once a display refresh, fast_pic) and every
+ *      glyph's blip is played, spaced FAST_TEXT_GAP sound-driver ticks apart (audio_sfx_pace, #155);
  *   2  the shop's other waits (walk-ins, the inn's night, the smith, the bank, the coin count, the pauses between
- *      lines): FAST_TALK_MULT times faster.  The dissolves ([2040], town_present) go that much faster too. */
+ *      lines): FAST_TALK_MULT times faster.  The dissolves ([2040], town_present) go that much faster too.
+ * #155: the glyph wait is 6 ticks; at 3x a glyph is 2 ticks (8.5 ms, ~118 a second).  The blip (effect 05) lasts
+ * longer than that -- AdLib keys its note for 17 ticks, the speaker sounds for 4 -- and a request on a sounding
+ * blip does not start a new one (the OPL2 sees no new key-on), so the letters merged into one tone.  The sound
+ * driver now cuts the blip one tick before the next starts (audio.c sfx_queue_tick): 2 ticks is the fastest rate
+ * that leaves a tick of silence between two letters, so 3x is the most this can go and still be heard per letter. */
 #define FAST_TALK_MULT 4
+#define FAST_TEXT_MULT 3
+#define FAST_TEXT_GAP  (6 / FAST_TEXT_MULT)     /* sound-driver ticks between two glyphs' blips */
 static int fast_phase(const App *a, const Town *t)
 {
     if (!a->fast_talk || !t->shop || t->shop->in_input) return 0;
     return t->shop->in_text ? 1 : 2;
 }
-/* the clock starts again from shop tick n now (a picture skipped in phase 1 is not owed later) */
 static void shop_clock_now(App *a, unsigned n) { a->sp_b = SDL_GetPerformanceCounter(); a->sp_n = n; }
 static void shop_pace(App *a, Town *t, unsigned n)
 {
-    int mult = fast_phase(a, t) == 2 ? FAST_TALK_MULT : 1;
-    if (mult != a->sp_mult) { if (a->sp_mult) shop_clock_now(a, n); a->sp_mult = mult; }   /* #148: a new rate counts from here */
+    const int ph = fast_phase(a, t);
+    audio_sfx_pace(ph == 1 ? FAST_TEXT_GAP : 0);   /* #155: this phase's blips (shop_between plays them right after) */
+    /* the rate the shop's ticks go by: the --fast-talk phase times fast-forward.  #156: a new rate counts from here.
+     * Fast-forward used to be left out: the clock taken during a hold ran on at the normal tick when it ended, so
+     * the ticks run 6x as fast were owed again at 1x -- 5 s of fast-forward in a shop stalled it for 20 s. */
+    int rate = (ph == 1 ? FAST_TEXT_MULT : ph == 2 ? FAST_TALK_MULT : 1) * (a->turbo ? TURBO_MULT : 1);
+    if (rate != a->sp_rate) { if (a->sp_rate) shop_clock_now(a, n); a->sp_rate = rate; }
     Uint64 freq = SDL_GetPerformanceFrequency(), now = SDL_GetPerformanceCounter();
-    double tick = frame_period_ms(a, SPEED_FRAME_MS(SPEED_DEFAULT)) / SHOP_TICKS_FRAME / mult / 1000.0 * (double)freq;
+    double tick = SPEED_FRAME_MS(SPEED_DEFAULT) / SHOP_TICKS_FRAME / rate / 1000.0 * (double)freq;
     if (n < a->sp_n || (double)now > (double)a->sp_b + (double)(n - a->sp_n) * tick + 2 * SHOP_TICKS_FRAME * tick) { a->sp_b = now; a->sp_n = n; }
     Uint64 stop = a->sp_b + (Uint64)((double)(n - a->sp_n) * tick), nx = now;
     frame_wait_to(a, t->g, &nx, &stop);
@@ -3291,11 +3337,13 @@ static void side_town(Town *t, int kind, unsigned arg, unsigned ticks)
     if (kind == SIDE_SHOW) {                    /* #133: a picture / effect of the shop at tick `arg`, in real time only */
 #ifdef HAVE_SDL
         if (a->trace_f || a->headless || !t->shop || t->status || t->dsv_pic || t->dissolve) return;
-        if (fast_phase(a, t) == 1) { shop_clock_now(a, arg); return; }   /* #148: the printer, no picture between boundaries */
         shop_pace(a, t, arg);
         if (a->quit) return;
+        lat_log("G %u %d %d", arg, fast_phase(a, t), t->g->sfx_request);   /* #156 test hook: a shop picture / effect, its tick */
         a->scene = 0;
+        a->fast_pic = fast_phase(a, t) == 1;     /* #155: the printer's glyph: into the texture, out at the next refresh */
         town_draw(a, t, NULL);
+        a->fast_pic = 0;
 #endif
         return;
     }
@@ -3415,6 +3463,14 @@ static void split_out(App *a, const uint8_t *full, int w, int h, int have_bg)
         present_frame(a, w, h);
         tex_upload(a, full, w, h);                      /* the second picture waits in the texture for frame_wait_to */
         a->split_pend = 1;
+    } else if (a->fast_pic && a->disp_ms > 0) {
+        /* #155: the fast printer's glyphs come faster than a display refreshes (2 ticks, 8.5 ms): the picture waits in
+         * the texture and frame_wait_to puts it up once a refresh has passed since the last one, so vsync never
+         * holds the printer back and the last glyphs of a page are up within a refresh */
+        tex_upload(a, full, w, h);
+        a->pf_w = w; a->pf_h = h; a->pf_zoom = 1;
+        a->force_draw = 0;
+        a->pic_pend = 1;
     } else {
         tex_upload(a, full, w, h);
         present_frame(a, w, h);
@@ -3656,6 +3712,7 @@ static void present(Game *g)
                  input_key_down(&a->in, ACT_AUTOFIRE, 0, k, combo) || ts.sword, &g->dirs, &b);
     set_buttons(g, b);
     g->menu_key = (uint8_t)(key_menu(a, k, 0) || pad_menu(a));   /* FF18 bit0 */
+    lat_log("S %u %02x %02x %d 0", g->frame_no, g->dirs, b, a->turbo);   /* #156 test hook: a cavern step */
     /* test hook (#138): ZEL_LIVE_SCRIPT=TOKENS adds --script-style input to a windowed cavern run, one token-frame a
      * step, so a present dump (ZEL_PRESENT_DUMP) can record a repeatable walk at real speed */
     if (a->live_script) {
@@ -3740,12 +3797,12 @@ static void town_present(Town *t)
     /* #133: inside a shop the picture is due at the real time of its tick (the frame wait that used to follow it
      * would add a second 84 ms, and one that depends on the speed); shop_pace waits for it first */
     const int shop_rt = t->shop && !t->status && !t->dsv_pic && !t->dissolve;
-    const int text_now = shop_rt && fast_phase(a, t) == 1;   /* #148: the printer under --fast-talk: no wait, no picture */
-    if (text_now) { a->scene = 0; shop_clock_now(a, t->shop->tick_n); }
-    else if (shop_rt) { a->scene = 0; shop_pace(a, t, t->shop->tick_n); }
-    if (!text_now && !turbo_skip(a)) {
+    if (shop_rt) { a->scene = 0; shop_pace(a, t, t->shop->tick_n); }
+    if (!turbo_skip(a)) {
         a->split_now = !shop_rt && !t->status && !t->shop && !t->dsv_pic && !t->dissolve && split_wanted(a, frame_period_ms(a, a->frame_ms));   /* #143 */
+        a->fast_pic = shop_rt && fast_phase(a, t) == 1;   /* #155: the printer's boundary picture waits for a refresh too */
         town_draw(a, t, slide ? &so : NULL);
+        a->fast_pic = 0;
         smlog_present(a, 0.0, &so, 1);
         char title[768];
         snprintf(title, sizeof title, "Zeliard - %s  col %d  LIFE %u/%u  GOLD %u  %.400s", t->map->label,
@@ -3789,6 +3846,7 @@ static void town_present(Town *t)
         if (script_next(a)) { t->dirs |= a->script_dirs; b |= (uint8_t)(a->script_btns & 3); }
         else if (getenv("ZEL_LIVE_SCRIPT_QUIT")) a->quit = 1;
     }
+    lat_log("S %u %02x %02x %d %d", t->frame_no, t->dirs, b, a->turbo, t->shop != NULL);   /* #156 test hook: a town step (1: in a shop) */
     int menu = key_menu(a, k, 1) || pad_menu(a);
     /* #152 Modern UI, the sage's "Input name:" (kenjpro A559): pad A is Enter (save) rather than ACT_UP's jump,
      * B is the magic (back); an empty box gets the next free HERO1..9 typed into it; NEW / LB type one any time.
@@ -4119,6 +4177,7 @@ int main(int argc, char **argv)
     }
 #ifdef HAVE_SDL
     if (!a.headless && !a.script && getenv("ZEL_LIVE_SCRIPT") && *getenv("ZEL_LIVE_SCRIPT")) { a.script = getenv("ZEL_LIVE_SCRIPT"); a.live_script = 1; }
+    if (!a.headless && getenv("ZEL_LAT_LOG") && *getenv("ZEL_LAT_LOG")) { lat_f = fopen(getenv("ZEL_LAT_LOG"), "w"); if (lat_f) setvbuf(lat_f, NULL, _IOLBF, 0); }   /* #156 test hook */
 #endif
     /* #42: the config fills in whatever the command line did not name.  It is a
      * player's window/audio preference, so a headless run (--screenshot,

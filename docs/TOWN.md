@@ -293,7 +293,7 @@ non-breaking space (it is just a glyph), `\` prints as an apostrophe.
 
 The town's dialogue box has no per-glyph wait: 6478 puts the whole text up (a page of seven lines
 at a time) and only waits for keys.  The per-glyph pace is the shops' printer below; the port's
-opt-in `--fast-talk` (#148, port/README.md) shows its pages at once without changing a tick.
+opt-in `--fast-talk` (#148, #155, port/README.md) types them 3x as fast, a blip a letter, without changing a tick.
 
 Shop text (`shop_print_text` 706C, used with `[FF4C]`): printable → box at (56,99), five 10 px
 rows (`[FF4F]` 0..4), wrap at 208 px, `sfx 5` per glyph, 6 ticks per glyph; `2F`/`0D` newline;

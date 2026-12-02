@@ -93,6 +93,10 @@ void audio_sfx_request(int id);
  * (or the town's town_sound) to hand it to the driver -- one slot, a later write replaces it, like the byte. */
 void audio_sfx_note(int id);          /* list a request now ... */
 void audio_sfx_play(int id);          /* ... and hand it to the driver, possibly later (audio_sfx_request = both) */
+/* #155: gap > 0 spaces the requests that follow: each is played `gap` driver ticks after the one before, the one
+ * before cut a tick early, so a run of the same short effect is heard as that many (--fast-talk's printer).
+ * 0 = as the game: one slot, a later request replaces it.  Real time only; the trace's list is not touched. */
+void audio_sfx_pace(int gap);
 #define SFX_SET(field, id) do { (field) = (uint8_t)(id); audio_sfx_note((field)); } while (0)
 const char *audio_sfx_take(void);     /* the ids listed since the last call, "05.05.1D": the trace's "sfx" */
 

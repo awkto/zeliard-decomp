@@ -288,6 +288,21 @@ void sndjr_tick(SndJr *s, int *request)                       /* K 1188 */
     chan_tick(s, &s->ch[1]);
 }
 
+/* #155 (the port's, not the driver's): silence the running effect at once (each voice's level to 0, through K 1590)
+ * and free the driver for the next request; the chip channels stay claimed, the next effect takes them at once */
+void sndjr_cut(SndJr *s)
+{
+    if (s->idle) return;
+    for (int i = 0; i < 2; i++) {
+        SndJrChan *c = &s->ch[i];
+        if (c->flags & 1) continue;
+        c->level = 0;
+        volume(s, c);
+        c->flags |= 1;
+    }
+    s->idle = 0xFF; s->prio = 0;
+}
+
 void sndjr_enable(SndJr *s, int on)
 {
     s->off = (uint8_t)(on ? 0 : 0xFF);          /* STICK 0233 only flips FF27; a running effect plays on */

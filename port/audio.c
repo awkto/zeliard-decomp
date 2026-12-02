@@ -359,6 +359,9 @@ typedef struct Audio {
     uint8_t *score;                  /* the resource the player is reading */
     int      music_idx, music_locked, music_hold;
     int      sfx_request;
+    /* #155: --fast-talk's printer blips, spaced (audio_sfx_pace): a short queue the driver takes one from every q_gap
+     * ticks, cutting the previous blip a tick before (sfx_queue_tick).  q_gap = 0: requests go to sfx_request as ever. */
+    int      q_id[4], q_n, q_gap, q_last, q_since, q_cut, q_own;   /* q_last: the gap the queued ones keep after pacing ends */
     double   tick_acc;
     int      div2;
     /* a one-pole DC blocker: the half/abs-sine OPL waveforms have a large DC
@@ -366,7 +369,7 @@ typedef struct Audio {
     double   dc_x1, dc_y1;
     /* PC speaker */
     double   spk_phase;
-    uint16_t spk_div;
+    uint16_t spk_div, spk_music;     /* spk_music: the score's divisor at its last tick (#155's cut hands the speaker back) */
     int      spk_on;
     /* WAV dump */
     FILE    *wav;
@@ -410,10 +413,44 @@ static void audio_unlock(void)
 #endif
 }
 
+/* #155: the spaced blips.  A blip that is still sounding when the next is due is cut a tick before it (the AdLib
+ * note keyed off, the speaker handed back; a key-on on a note that is already on starts no new attack, so without
+ * the cut the letters ran into one tone; the Tandy voices' envelopes ran on the same way).  A request the game
+ * made through the slot (sfx_request: another effect) takes the driver from the queue's blip as before. */
+static int sfx_queue_active(void)
+{
+    return A.q_own && !(A.backend == AUDIO_TANDY ? A.jr.idle : A.sfx.idle);
+}
+static void sfx_queue_cut(void)
+{
+    if (A.backend == AUDIO_TANDY) { sndjr_cut(&A.jr); return; }
+    for (int i = 0; i < A.sfx.nch; i++) if (!(A.sfx.ch[i].flags & 1)) sfx_release(&A.sfx, &A.sfx.ch[i]);
+    A.sfx.idle = 0xFF; A.sfx.prio = 0;      /* the driver is free (the claim stays: the next blip takes the channels at once) */
+    if (A.backend == AUDIO_SPEAKER) { A.spk_div = A.spk_music; A.spk_on = A.spk_music != 0; }   /* now, not at the score's next tick */
+}
+static void sfx_queue_tick(void)
+{
+    if (A.sfx_request) A.q_own = 0;                                 /* the game's own request wins the driver */
+    if (A.q_since < 1 << 20) A.q_since++;
+    if (!A.q_n || A.sfx_request) return;
+    const int gap = A.q_gap ? A.q_gap : A.q_last;
+    /* AdLib, speaker: a tick of silence before the next blip.  Tandy: SNDJR's notes start on its half-rate tempo
+     * clock, which a new effect does not reset (K 110D), so every other blip sounds a tick late; it is cut as the
+     * next one starts (its voices re-attack from the patch's level) */
+    const int pre = A.backend != AUDIO_TANDY;
+    if (pre && !A.q_cut && A.q_since + 1 >= gap && sfx_queue_active()) { sfx_queue_cut(); A.q_cut = 1; return; }
+    if (!A.q_cut && A.q_since < gap) return;
+    if (!pre && sfx_queue_active()) sfx_queue_cut();
+    A.sfx_request = A.q_id[0];
+    memmove(A.q_id, A.q_id + 1, sizeof A.q_id[0] * (size_t)--A.q_n);
+    A.q_since = 0; A.q_cut = 0; A.q_own = 1;
+}
+
 /* one 236.7 Hz INT 8 tick: the sound driver every tick, the music driver every
  * second one (STICK's [FF10] then [FF0C], docs/MUSIC.md section 1) */
 static void int8_tick(void)
 {
+    if (A.q_gap || A.q_n) sfx_queue_tick();
     if (A.backend == AUDIO_TANDY) {
         sndjr_tick(&A.jr, &A.sfx_request);
         msd_jr_int8(&A.music);
@@ -428,7 +465,7 @@ static void int8_tick(void)
         msd_driver_tick(&A.music);
         if (A.backend == AUDIO_SPEAKER) {
             uint16_t d = msd_speaker_divisor(&A.music);
-            A.spk_div = d; A.spk_on = d != 0;
+            A.spk_div = d; A.spk_on = d != 0; A.spk_music = d;
         }
     }
     if (A.backend == AUDIO_SPEAKER && A.sfx.spk_own) { A.spk_div = A.sfx.spk_div; A.spk_on = 1; }
@@ -920,7 +957,21 @@ void audio_sfx_note(int id)
 void audio_sfx_play(int id)
 {
     if (!A.on || id <= 0) return;
-    audio_lock(); A.sfx_request = id; audio_unlock();
+    audio_lock();
+    if (A.q_gap) {                      /* #155: spaced; a queue that has fallen behind drops its oldest */
+        if (A.q_n == (int)(sizeof A.q_id / sizeof A.q_id[0])) memmove(A.q_id, A.q_id + 1, sizeof A.q_id[0] * (size_t)--A.q_n);
+        A.q_id[A.q_n++] = id;
+    } else A.sfx_request = id;
+    audio_unlock();
+}
+
+void audio_sfx_pace(int gap)
+{
+    if (!A.on || gap == A.q_gap) return;
+    audio_lock();
+    if (A.q_gap) A.q_last = A.q_gap;      /* the blips already queued still play, spaced as they were */
+    A.q_gap = gap < 0 ? 0 : gap;
+    audio_unlock();
 }
 
 void audio_sfx_request(int id)

@@ -53,9 +53,9 @@ keyboard: once for the fight, once for the reward the map hands back afterwards
 cd port
 make                 # port/zeliard (SDL2 if pkg-config/sdl2-config finds it, else headless) + 17 test binaries
 make test            # physics (221) + combat/AI (256) + town (176) + boss (642) + shop (205)
-                     #   + status (93) + playthrough (207) + audio (412) + cutscene (52)
+                     #   + status (93) + playthrough (207) + audio (426) + cutscene (52)
                      #   + video (198) + config (199) + sync (144) + mapview (113) + smooth (226)
-                     #   + legend (149) + prompt (62) = 3355 assertions.  Needs no game files:
+                     #   + legend (149) + prompt (62) = 3369 assertions.  Needs no game files:
                      #   every binary skips its data half when zeliard/ is not there.
 make verify          # 235 headless renders diffed against the DOSBox captures in docs/screenshots/,
                      #   plus the gd decoders vs tools/grp2png.py over all 31 intro/ending resources
@@ -101,6 +101,22 @@ flag is an `SDL_atomic_t` (`audio_set_turbo`), read once per audio callback chun
 returns to 1x with no gap, pop or desync (the sample stream is continuous).  It works
 in caverns, towns and cutscenes; it is off while the game is paused.  The constants are
 `TURBO_MULT` and `TURBO_SHOW` at the top of `main.c`.
+
+**Every clock starts again when the hold begins or ends** (#141, #156): nothing that ran at 6x is
+owed afterwards at 1x.  The game's frames (`frame_clock_base`) and the cutscenes' keep no debt
+through a hold; a shop or sage's own clock (`shop_pace`, the 236.7 Hz ticks of its text and
+animations) is taken at the rate of the moment, the `--fast-talk` phase's times fast-forward's,
+and a change of either starts it from now.  It used to change only with the phase: after a hold
+in a shop the ticks run at 6x were owed again at the normal tick, and 5 s of fast-forward in
+Felishika's opening talk stalled the next step by 7-9 s (the clock 20 s ahead), every key pressed
+meanwhile landing at once -- the "queued" presses of #156.  `port/tools/ff_latency.sh` measures it
+on a real windowed run under Xvfb: `ZEL_LAT_LOG=FILE` (test only) logs each key edge, engine step,
+present (and how long it blocked), shop picture and fast-forward change with its time, and
+`port/tools/ff_latency.py FILE` prints key -> step and key -> picture latency for taps before and
+after a hold and the step cadence second by second after the release.  After the fix the talk's
+steps come every 84 ms from the release on (key -> step under 90 ms); a cavern and a town street
+measure the same before and after a hold, with and without the fix (67.6 / 101.4 ms steps at
+speed 4 / 6, key -> picture under 100 ms, presents blocking no longer than before the hold).
 
 ## Web build (Emscripten, issue #59 step 1)
 
@@ -490,8 +506,8 @@ synthetic maps and on MP10's door and elevator), `test_config` the toggle, the m
 | C (or Alt) | cancel — the same as picking "Go outside" |
 
 The shops and sages print their text a glyph at a time and pause for their animations, as the
-original does.  **Fast shops & talk** (below, under Fixes) puts a page up at once and runs the
-waits faster.
+original does.  **Fast shops & talk** (below, under Fixes) types the text 3 times as fast, a blip
+for every letter still, and runs the waits faster.
 
 ### The in-game menu (Esc)
 
@@ -557,10 +573,19 @@ so the harness never sees a fix unless the flag is given.
   A shop or a sage prints its text a glyph every 6 ticks of the 236.7 Hz clock (25 ms), so a
   page takes several seconds, and the walk-ins, the inn's night, the smith's hammer, the church's
   heal, the bank's coin count and the pauses between lines are timed waits.  With this on:
-  * the text appears a page at once: the printer (706C) runs without waiting and without drawing,
-    and the page is shown at the next place the original waits for a key (the red page mark, a
-    menu, the last line).  The player still presses to turn each page, and a press must still be
-    a new one, so a key held from the last page does not skip the next;
+  * the text still types out, 3 times as fast: a glyph every 2 ticks (8.5 ms, about 118 a
+    second) instead of 6 (#155; #148 first put a page up at once, which lost the typing and its
+    sound).  Every glyph is drawn at its own tick and its picture goes out at the next display
+    refresh (a 60 Hz screen shows two letters a refresh, a 120 Hz one about one), so vsync never
+    holds the printer back.  Every letter's blip (effect 05) is still played and heard on its
+    own: the blip outlasts 2 ticks (AdLib keys its note for 17 ticks, the speaker sounds for 4),
+    and a request on a blip that is still sounding starts no new attack (the OPL2 sees no new
+    key-on), so at this rate the original's one-slot `FF75` would run the letters into one tone.
+    `audio_sfx_pace` queues the printer's blips in the sound driver, starts one every 2 ticks
+    however the audio callback's chunks bunch them, and cuts each a tick before the next: 2 ticks
+    is the fastest rate that leaves a tick of silence between two letters, hence 3x and not 4x.
+    The player still presses to turn each page, and a press must still be a new one, so a key
+    held from the last page does not skip the next;
   * the shop's other waits, its animations and the dissolves (`[2040]`, into and out of a shop
     and into a cavern) run 4 times as fast;
   * the waits for a key keep their speed: the menu cursor's slide and a held direction's repeat
@@ -574,7 +599,8 @@ so the harness never sees a fix unless the flag is given.
   original's; only the real-time waits between those frames shrink (shop_pace, side_town and
   town_present in main.c, steered by `Shop.in_text` / `Shop.in_input`).  Under `--trace` and
   headless the toggle changes nothing at all: the 86 scenarios give byte-identical traces and
-  PNGs with and without `--fast-talk`.  The glyphs' blips come at once and collapse into one.
+  PNGs with and without `--fast-talk`, and the trace's effect list (`sfx`) is the original's: the
+  pacing of the blips is the sound driver's (real time only), not the game's.
 
 ### The legend (L, #149)
 
@@ -1430,7 +1456,7 @@ scroll_row 61).  The map header's own start (26,16) is a different entry; use
     `tools/harness/state_roundtrip.sh`, which now also drives the in-game
     request path (`--state-inject save:N load:N`, the same queue the keys use)
     and requires the whole trace to stay byte-identical.
-* `test_audio.c` — 412 assertions over the sound back end:
+* `test_audio.c` — 426 assertions over the sound back end:
   * **the score parser against `tools/msd2mid.py`**: all 17 scores in all three
     blob-B arrangements (AdLib, Tandy, PC speaker) are run through `msd.c`, and the
     decoded event stream — note on/off with velocity and the legato flag, drum hits,
@@ -1476,6 +1502,11 @@ scroll_row 61).  The map header's own start (26,16) is a different entry; use
     music, preemption, a score change mid-effect, AX=3 pause, F1, the `FF24` fade) and
     all 65 `SNDJR` effects on their own match those hashes.  When python3 with Unicorn
     is installed (`ZEL_PYTHON=...`) the oracle is also run live from the test.
+  * **`--fast-talk`'s blips (#155)**: on all three back ends, eight effect-05 requests
+    2 ticks apart in the one `FF75` slot run into one tone (AdLib, speaker), and the
+    same eight through `audio_sfx_pace(2)`, handed over four at a time as a callback
+    chunk sees them, come out as eight separate blips 2 ticks apart (measured on the
+    rendered WAV, quarter-tick windows of the sample-to-sample difference).
 * `test_config.c` — 199 assertions over the settings file (#42, the smooth modes #138, the `touch=`, `touch.haptics` and `orientation` keys #139, `split_step` #143, `fix_feather` #150, `fast_talk` #148, `speed` #145, `modern_ui` #152, `modern_controls` and `touch.speed_strip` #154), the attack-shortcut pulse machine, where Modern controls' JUMP goes (`ctl_jump`, #154) and the in-game menu's model, layout and font (#139: navigation, wrapping choices, sliders, disabled rows, the confirm page, the desktop and mobile rows and layouts, hit-testing): the sentinels
   `config_init` leaves, a full `key=value` parse, the lines it ignores (junk, a
   bare `=`, an unknown key, a bad boolean) and the whitespace/CRLF trimming, the
