@@ -503,16 +503,16 @@ int legend_boss_hit(const Legend *L, int ai, int src, int level, int sword, int 
 static const char *boss_rule(int ai)
 {
     switch (ai) {
-    case BOSS_CRAB: return "Every hit does 4x; the three lower parts are its weak point (8x). Each hit pushes it back two steps (A351).";
-    case BOSS_TAKO: return "Every hit does 2x; its weak parts take 4x. A clean hit moves it to its next stage (A2DE).";
-    case BOSS_TORI: return "Every hit does 2x; the head takes 8x. A hit ends a dive (A235).";
-    case BOSS_ZELA: return "Every hit does half; Fuego does 4x that (2x in all). Each hit pushes it back (A20F / A228).";
-    case BOSS_ZEL2: return "Every hit does half, whatever you use (A228).";
-    case BOSS_MEDA: return "Every hit does 1/8, but a sword hit with the Knight's sword or better does 32x that (4x in all) (A25B / A263).";
-    case BOSS_LEGA: return "The sword does 2x, an orb 1x, spells 1/8 (A292 / A296).";
-    case BOSS_DRGN: return "The sword does half, spells and orbs 1/8; the head takes 2x that. A body hit drives it back (A33E).";
-    case BOSS_AKMA: return "Every source does its plain damage; no weak point (A38C).";
-    case BOSS_MAO2: return "The sword does half, everything else a quarter. Below 200 HP it shows itself, and regains 80 HP every 32 frames until it is back at 800 (A362 / A389).";
+    case BOSS_CRAB: return "Every hit does 4x; the three lower parts are its weak point (8x). Each hit pushes it back two steps.";
+    case BOSS_TAKO: return "Every hit does 2x; its weak parts take 4x. A clean hit moves it to its next stage.";
+    case BOSS_TORI: return "Every hit does 2x; the head takes 8x. A hit ends a dive.";
+    case BOSS_ZELA: return "Every hit does half; Fuego does 4x that (2x in all). Each hit pushes it back.";
+    case BOSS_ZEL2: return "Every hit does half, whatever you use.";
+    case BOSS_MEDA: return "Every hit does 1/8, but a sword hit with the Knight's sword or better does 32x that (4x in all).";
+    case BOSS_LEGA: return "The sword does 2x, an orb 1x, spells 1/8.";
+    case BOSS_DRGN: return "The sword does half, spells and orbs 1/8; the head takes 2x that. A body hit drives it back.";
+    case BOSS_AKMA: return "Every source does its plain damage; no weak point.";
+    case BOSS_MAO2: return "The sword does half, everything else a quarter. Below 200 HP it shows itself, and regains 80 HP every 32 frames until it is back at 800.";
     case BOSS_MAO1: return "Not a fight: it speaks and the room goes on (boss_mao1.c).";
     default: return NULL;
     }
@@ -677,14 +677,14 @@ static void page_items(B *b, const uint8_t *page, int hide)
 {
     const LegendData *d = &b->L->d;
     static const char *const EFFECT[8] = {
-        "Restores 80 HP (select.bin A462).",
-        "Restores all your HP (A483).",
-        "Refills the charges of the spell you have selected (A496).",
-        "Refills the charges of every spell (A4BE).",
-        "Four orbs circle you; each takes 80 hits at (level+1) x 4 damage a hit (A52C, fight.bin 86FC / 9851).",
+        "Restores 80 HP.",
+        "Restores all your HP.",
+        "Refills the charges of the spell you have selected.",
+        "Refills the charges of every spell.",
+        "Four orbs circle you; each takes 80 hits at (level+1) x 4 damage a hit.",
         NULL,                                                   /* Holy Water: from its table, below */
-        "Your sword does one more time its damage for every Sabre Oil used: x2, x3 ... (A4DB, fight.bin 9851).",
-        "Takes you back to town: in the original always Muralla; with the Fixes page's Feather to last sage on, the last sage you met (A58B, #150).",
+        "Your sword does one more time its damage for every Sabre Oil used: x2, x3 ....",
+        "Takes you back to town: in the original always Muralla; with the Fixes page's Feather to last sage on, the town of the furthest sage you have met.",
     };
     text(b, "Bought at the potion shops; drink them from the status screen in a cavern (Enter). A shop buys one back at half its price. You carry five at most.");
     blank(b);
@@ -692,7 +692,7 @@ static void page_items(B *b, const uint8_t *page, int hide)
         head(b, d->drug_name[i][0] ? d->drug_name[i] : "?", "");
         if (i == 5) {
             char s[160];
-            snprintf(s, sizeof s, "Gives your shield back durability, up to its full strength: %u / %u / %u / %u / %u / %u for the six shields (select.bin A4EA, table A520).",
+            snprintf(s, sizeof s, "Gives your shield back durability, up to its full strength: %u / %u / %u / %u / %u / %u for the six shields.",
                      d->holy_water[0], d->holy_water[1], d->holy_water[2], d->holy_water[3], d->holy_water[4], d->holy_water[5]);
             text(b, "%s", s);
         } else text(b, "%s", EFFECT[i]);
@@ -706,8 +706,8 @@ static void page_items(B *b, const uint8_t *page, int hide)
     text(b, "Found in the caverns, never sold.");
     struct { const char *name; const char *what; int have; } K[16];
     int nk = 0;
-    K[nk].name = d->msg_key; K[nk].what = "Opens one locked door (fight.bin 7E15); used up."; K[nk++].have = 1;
-    K[nk].name = d->msg_lion; K[nk].what = "Opens the doors the plain Key does not (7E15); used up."; K[nk++].have = 1;
+    K[nk].name = d->msg_key; K[nk].what = "Opens one locked door; used up."; K[nk++].have = 1;
+    K[nk].name = d->msg_lion; K[nk].what = "Opens the doors the plain Key does not; used up."; K[nk++].have = 1;
     char hero[192];
     snprintf(hero, sizeof hero, "The sentry at %s's gate lets you pass once you have it (the town's C015 patch on [12] bit 3, set as it is taken).",
              d->ntowns > 3 ? short_town(d, 3) : "?");
@@ -716,11 +716,11 @@ static void page_items(B *b, const uint8_t *page, int hide)
     K[nk].what = "Take it to Tumba's weapon shop: the shopkeeper swaps it for the Knight's sword (armrpro, shop.c).";
     K[nk++].have = page && (page[0x9B] || (page[0x24] & 2));
     static const char *const WORN[6] = { NULL,
-        "Worn: you jump twice as high, 4 rows (fight.bin 6F9B).",
-        "Worn: the harmful floors do not hurt you (74A0).",
-        "Worn: the moving floors do not push you (6A67).",
-        "Worn: no sliding on the ice in cavern 4 (6D9A).",
-        "Worn: the heat of cavern 7 does not hurt you (704F)." };
+        "Worn: you jump twice as high, 4 rows.",
+        "Worn: the harmful floors do not hurt you.",
+        "Worn: the moving floors do not push you.",
+        "Worn: no sliding on the ice in cavern 4.",
+        "Worn: the heat of cavern 7 does not hurt you." };
     for (int i = 1; i < 6; i++) { K[nk].name = d->worn_name[i]; K[nk].what = WORN[i]; K[nk++].have = has_worn(page, i); }
     int hidden = 0;
     for (int i = 0; i < nk; i++) {
@@ -737,7 +737,7 @@ static void page_arms(B *b, const uint8_t *page, int hide)
 {
     const LegendData *d = &b->L->d;
     int level = page ? page[0x8D] : 0, bonus = page ? page[0xE4] : 0;
-    text(b, "Bought at the weapon shops. Buying trades in the one you carry for half of this town's price for it. Sword damage is the base plus half your level (fight.bin 9851); you are level %d.", level);
+    text(b, "Bought at the weapon shops. Buying trades in the one you carry for half of this town's price for it. Sword damage is the base plus half your level; you are level %d.", level);
     blank(b);
     int hidden = 0;
     for (int i = 0; i < 6; i++) {
@@ -745,14 +745,14 @@ static void page_arms(B *b, const uint8_t *page, int hide)
         head(b, d->arm_name[i][0] ? d->arm_name[i] : "?", "");
         row(b, "Attack", "%u + level/2", d->sword_base[i]);
         row(b, "  Now (level)", "%d a hit", legend_damage(b->L, 1, level, i + 1, bonus));
-        if (i == 5) text(b, "Found in a treasure box, never sold (fight.bin 8F83).");
+        if (i == 5) text(b, "Found in a treasure box, never sold.");
         else { add(b, LGL_ROW, "Price", ""); price_rows(b, page, hide, 1, i); }
         if (i == 3) text(b, "%s's shop keeps it back until you bring the %s (armrpro, shop.c).", glory_town(d), d->msg_glory_crest);
         if (i < 5 && d->arm_desc[i] && d->arm_desc[i][0]) text(b, "\"%s\"", d->arm_desc[i]);
         blank(b);
     }
-    text(b, "A shield takes the blows from the side you face: what an enemy does to you by touch is halved and then divided by 2 for the first two shields, 4 for the next two and 8 for the last two, and the shield loses that much durability; at 0 it breaks (fight.bin 75E2).");
-    text(b, "The %s and better stop every shot that comes at the side you face; the others only those level with your middle (fight.bin 8556).", d->arm_name[9]);
+    text(b, "A shield takes the blows from the side you face: what an enemy does to you by touch is halved and then divided by 2 for the first two shields, 4 for the next two and 8 for the last two, and the shield loses that much durability; at 0 it breaks.");
+    text(b, "The %s and better stop every shot that comes at the side you face; the others only those level with your middle.", d->arm_name[9]);
     text(b, "The weapon shop repairs a shield for half the missing durability, rounded up.");
     blank(b);
     for (int i = 0; i < 6; i++) {
@@ -779,8 +779,8 @@ static void page_spells(B *b, const uint8_t *page, int hide)
         int learned = page && page[0xBB + i];
         if (hide && !learned) { hidden++; continue; }
         head(b, d->spell_name[i][0] ? d->spell_name[i] : "?", learned ? "learned" : "");
-        row(b, "Damage a hit", "%u (fight.bin 98BE)", d->magic_base[i]);
-        if (i == 6) text(b, "It hits every enemy on the screen (fight.bin 8918).");
+        row(b, "Damage a hit", "%u", d->magic_base[i]);
+        if (i == 6) text(b, "It hits every enemy on the screen.");
         int t = -1;                                             /* the sage of town id i+2 teaches spell i+1 (kenjpro) */
         for (int k = 0; k < d->ntowns; k++) if (d->town_id[k] == i + 2 && (d->town_shops[k] & (1u << 2))) t = k;
         if (i + 1 < 8 && d->sage_name[i + 1][0]) row(b, "Taught by", "%s", d->sage_name[i + 1]);
@@ -928,7 +928,7 @@ static void page_enemies(B *b, const uint8_t *page, int hide)
 {
     const LegendData *d = &b->L->d;
     text(b, "From each cavern's own AI data. Coins pay almas, which a town's bank changes into gold. A kill drops one of four things at random (a down-thrust kill drops nothing). The names are the port's: the game gives none.");
-    text(b, "Harmful floors cost %u, %u, %u, %u, %u ... HP a frame in caverns 1, 2, 3, 4, 5 ... (fight.bin 7516).",
+    text(b, "Harmful floors cost %u, %u, %u, %u, %u ... HP a frame in caverns 1, 2, 3, 4, 5 ....",
          d->hazard[0], d->hazard[1], d->hazard[2], d->hazard[3], d->hazard[4]);
     blank(b);
     int hidden = 0;
