@@ -40,9 +40,11 @@ typedef struct Config {
     int  zoom;                          /* Z state: 0 off / normal, 1 cropped, 2 zoom-out 1, 3 zoom-out 2 (the last two in the wide view, #126); -1 = unset */
     int  smooth;                        /* T state (smooth scrolling, #127, #138): the mode 0..3 (off, camera, full, soft); -1 = unset */
     int  wide;                          /* W state (the 16:10 cavern view, #126): 0/1; -1 = unset */
-    int  split_step;                    /* split step (#143: a step in two pictures, scenery first): 0/1; -1 = unset (off) */
     int  fast_talk;                     /* #148 fast shops and talk (text at once, waits faster; pacing only): 0/1; -1 = unset (off) */
     int  fix_feather;                   /* #150 fix: the Kioku Feather goes to the last sage, not Muralla: 0/1; -1 = unset (off) */
+    int  split_step;                    /* split step (#143: a step in two pictures, scenery first): 0/1; -1 = unset (on in the native builds, #145) */
+    int  modern_ui;                     /* Modern UI (#152): 0/1; -1 = unset (on on Android, off elsewhere) */
+    int  speed;                         /* the game speed, FF33 1..10 as --speed (F9 digit = 10 - speed); -1 = unset (FF33 4, digit 6, #145) */
     char aspect[CONFIG_STR_MAX];        /* 4:3 / 1:1; "" = unset */
     int  music;                         /* F1 state; -1 = unset, 0 = off, 1 = on */
     int  sfx;                           /* F2 state; -1 = unset */

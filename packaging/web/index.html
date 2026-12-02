@@ -132,7 +132,7 @@
       <legend>Gameplay</legend>
       <div class="row"><label for="s-speed">Game speed</label>
         <select id="s-speed"></select>
-        <span class="hint">The same digits as the in-game speed menu: 9 is fastest, 0 slowest, 5 is the original. In game: <kbd>F9</kbd> or <kbd>Backspace</kbd>, then a digit. Hold <kbd>Shift</kbd> to fast-forward.</span></div>
+        <span class="hint">The same digits as the in-game speed menu: 9 is fastest, 0 slowest, 6 is the default, 5 the original. In game: <kbd>F9</kbd> or <kbd>Backspace</kbd>, then a digit. Hold <kbd>Shift</kbd> to fast-forward.</span></div>
     </fieldset>
     <fieldset>
       <legend>Audio</legend>
@@ -366,11 +366,11 @@ const ALIAS = { zoom: { on: '1', true: '1', yes: '1', off: '0', false: '0', no: 
                 smooth: { on: '1', true: '1', yes: '1', off: '0', false: '0', no: '0' },
                 filter: { sharp: 'sharp-bilinear', linear: 'smooth', soft: 'smooth', curved: 'crt-curved' },
                 video: { tga: 'tandy', herc: 'hgc', hercules: 'hgc' }, aspect: { square: '1:1', crt: '4:3' } };
-const WEB_DEFAULTS = { speed: 5, touch: 'auto' };   // speed = the F9 digit (0..9, 9 fastest); --speed takes 10 - digit
+const WEB_DEFAULTS = { speed: 6, touch: 'auto' };   // speed = the F9 digit (0..9, 9 fastest; 6 the player default, #145); --speed takes 10 - digit
 let web = { ...WEB_DEFAULTS };
 for (let i = 9; i >= 0; i--) {
   const o = document.createElement('option');
-  o.value = i; o.textContent = i + (i === 9 ? ' (fastest)' : i === 5 ? ' (original)' : i === 0 ? ' (slowest)' : '');
+  o.value = i; o.textContent = i + (i === 9 ? ' (fastest)' : i === 6 ? ' (default)' : i === 5 ? ' (original)' : i === 0 ? ' (slowest)' : '');
   $('s-speed').appendChild(o);
 }
 

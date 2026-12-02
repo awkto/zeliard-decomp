@@ -10,7 +10,9 @@
  *
  * The look and the arrangement are the shipped Android / wasm apps'
  * (zeliard-android TouchOverlayView.kt, the zeliard-wasm page): in portrait the
- * game sits at the top and a navy panel below holds a strip of Z 1..9 Y N, a
+ * game sits at the top and a navy panel below holds a strip of Z 1..9 Y N (under
+ * Modern UI, #152 / #145, the game speed's - SPEED n + instead, and the digits or
+ * Y / N only while the game prompts for them), a
  * movement stick on the left (left/right walk, up jumps, down kneels, the
  * diagonals jump-walk), round action buttons on the right (SWORD crimson,
  * MAGIC teal, the gold combo "UP+DOWN + SWORD", JUMP green) and a bottom row
@@ -36,11 +38,14 @@ enum {                                   /* control ids; TC_NONE = nothing there
     TC_ZOOM,                             /* the strip's Z: the zoom key */
     TC_KEY0,                             /* TC_KEY0 + i: i = 0..8 -> '1'..'9', 9 -> 'Y', 10 -> 'N' */
     TC_NKEYS = 11,
-    TC_COUNT = TC_KEY0 + TC_NKEYS
+    /* Modern UI (#145): the strip outside a prompt, laid over the cells of Z and the digits:
+     * - (one F9 digit slower), the speed shown, + (faster) */
+    TC_SPDDN = TC_KEY0 + TC_NKEYS, TC_SPDVAL, TC_SPDUP,
+    TC_COUNT
 };
 #define TC_PILL0  TC_GEAR                /* the pills: TC_PILL0 .. TC_PILL0 + TC_NPILLS - 1 */
 #define TC_NPILLS 8
-#define TC_NSTRIP (1 + TC_NKEYS)         /* Z + 1..9 Y N */
+#define TC_NSTRIP (1 + TC_NKEYS)         /* Z + 1..9 Y N: the strip's cells */
 
 enum { TSH_CIRCLE = 0, TSH_RECT };
 enum { TI_NONE = 0, TI_GEAR, TI_FF, TI_UPDOWN };   /* drawn icons */
@@ -101,7 +106,9 @@ const char *touch_mode_name(int mode);          /* "auto" / "on" / "off" (the in
 
 /* TEV_TAP: a finger came down on no control (x, y = window pixel) */
 enum { TEV_NONE = 0, TEV_ESC, TEV_ITEMS, TEV_QSAVE, TEV_QLOAD, TEV_CHAR, TEV_TAP,
-       TEV_MENU, TEV_MAP, TEV_SPEED, TEV_ZOOM };
+       TEV_MENU, TEV_MAP, TEV_SPEED, TEV_ZOOM,
+       TEV_SPEED_DN, TEV_SPEED_UP };           /* Modern UI (#145): the strip's - / + */
+enum { TK_DIGITS = 1, TK_YN = 2 };       /* touch_set_keys: what a prompt reads */
 typedef struct { int kind; char ch; int x, y; } TouchEvent;
 
 #define TOUCH_MAX_FINGERS 10
@@ -124,6 +131,9 @@ typedef struct {
     int         dialog;                  /* a dialog (F7 restore) owns the screen: relabelled buttons */
     unsigned    presses;                 /* fingers that came down on a control, ever (the host's haptic tick) */
     int         zoom_lit;                /* the Z key shows the zoom is on (drawing only) */
+    int         modern;                  /* Modern UI (#152): the strip below, the SPD pill is ZOOM */
+    int         keys;                    /* ...TK_* the game is prompting for right now (0: none) */
+    int         speed_digit;             /* ...the speed the strip shows, the F9 digit 0..9 */
     void       *cache;                   /* SDL: an SDL_Texture * holding the drawn controls, redrawn only */
     int         cache_sig[16];           /* ...when this signature of what they show changes */
     /* #143: what was pressed since the last touch_take().  The game reads the controls once a step (~67-84 ms) and a
@@ -152,6 +162,16 @@ void touch_release(Touch *t);
 void touch_set_dialog(Touch *t, int on);
 /* Light the Z key (the zoom is on). */
 void touch_set_zoom_lit(Touch *t, int on);
+/* Modern UI (#152; the speed and the strip, #145).  Off: the strip is Z 1..9 Y N and SPD opens the
+ * F9 dialog, as before.  On: no Z, digits or Y / N in normal play; the strip is - SPEED n +
+ * (TEV_SPEED_DN / TEV_SPEED_UP; the number itself does nothing), and the SPD pill reads ZOOM
+ * (TEV_ZOOM).  While the game prompts, touch_set_keys() says for what: TK_YN alone gives two big
+ * Y and N keys, TK_DIGITS the digits 1..9 in their cells (with Y and N when TK_YN is set too).
+ * A dialog that reads no keys (dialog mode, keys 0) leaves the strip empty.  touch_layout()
+ * itself always lays out Z and the digits; these only regroup those cells. */
+void touch_set_modern(Touch *t, int on);
+void touch_set_keys(Touch *t, int keys);
+void touch_set_speed(Touch *t, int digit);
 
 /* A finger touched down / moved / lifted at window pixel (x, y).  Ignored while
  * the overlay is hidden in `off`.  In `auto` the first touch shows it. */

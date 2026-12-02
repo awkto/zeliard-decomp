@@ -290,12 +290,13 @@ static void t_autoatk(void)
 
 /* ------------------------------------------------------- the in-game menu (#139) */
 /* A fake front end: a few settings as plain ints, an action log. */
-static struct { int filter, zoom, wide, split, feather, fast, music, speed, tsize, haptics, quit, saved, load_slot, map_ok, acts; char last[32]; } fh;
+static struct { int filter, zoom, wide, split, feather, fast, modern, music, speed, tsize, haptics, quit, saved, load_slot, map_ok, acts; char last[32]; } fh;
 static int fh_get(void *c, int id, int arg)
 {
     (void)c; (void)arg;
     switch (id) {
     case MI_FILTER: return fh.filter; case MI_ZOOM: return fh.zoom; case MI_WIDE: return fh.wide; case MI_SPLIT: return fh.split; case MI_FIX_FEATHER: return fh.feather; case MI_FAST_TALK: return fh.fast;
+    case MI_MODERN_UI: return fh.modern;
     case MI_MUSIC: return fh.music; case MI_SPEED: return fh.speed; case MI_TOUCH_SIZE: return fh.tsize; case MI_TOUCH_HAPTICS: return fh.haptics;
     default: return 0;
     }
@@ -305,6 +306,7 @@ static void fh_set(void *c, int id, int arg, int v)
     (void)c; (void)arg;
     switch (id) {
     case MI_FILTER: fh.filter = v; break; case MI_ZOOM: fh.zoom = v; break; case MI_WIDE: fh.wide = v; break; case MI_SPLIT: fh.split = v; break; case MI_FIX_FEATHER: fh.feather = v; break; case MI_FAST_TALK: fh.fast = v; break;
+    case MI_MODERN_UI: fh.modern = v; break;
     case MI_MUSIC: fh.music = v; break; case MI_SPEED: fh.speed = v; break; case MI_TOUCH_SIZE: fh.tsize = v; break; case MI_TOUCH_HAPTICS: fh.haptics = v; break;
     default: break;
     }
@@ -410,6 +412,11 @@ static void t_menu(void)
     ck(row_of(&m, "Combo attack") >= 0 && !strcmp(m.row[row_of(&m, "Combo attack")].value, "hold A"), "the desktop's attack shortcuts are listed");
     menu_nav(&m, &FH, MN_LEFT);
     ck(fh.speed == 1, "Left on a slider steps it down (not Back)");
+    /* #152: the Modern UI toggle, after Speed */
+    int mu = row_of(&m, "Modern UI");
+    ck(mu == row_of(&m, "Speed") + 1 && m.row[mu].it->kind == MK_TOGGLE, "Game has a Modern UI toggle after Speed");
+    menu_activate(&m, &FH, mu);
+    ck(fh.modern == 1, "...that sets it through the host");
     menu_nav(&m, &FH, MN_BACK);
     /* #150: the Fixes page (#144), after Game: the Kioku Feather toggle, off, through the host */
     ck(row_of(&m, "Fixes") == row_of(&m, "Game") + 1, "the main page has Fixes right after Game");
@@ -431,6 +438,13 @@ static void t_menu(void)
         ck(fh.fast == 0, "...and off again");
     }
     menu_nav(&m, &FH, MN_BACK);
+    ck(row_of(&m, "Speed") < 0, "no Speed row on the main page while Modern UI is off");
+    m.show |= MENU_SHOW_MODERN; menu_refresh(&m, &FH);
+    ck(row_of(&m, "Speed") == 1 && row_of(&m, "Resume") == 0, "Modern UI: Speed is the main page's second row");
+    fh.speed = 6; menu_refresh(&m, &FH); goto_row(&m, "Speed");
+    ck(menu_nav(&m, &FH, MN_RIGHT) == MR_CHANGED && fh.speed == 7 && menu_page(&m) == MP_MAIN, "...Right speeds it up, live, on the main page");
+    ck(menu_nav(&m, &FH, MN_LEFT) == MR_CHANGED && fh.speed == 6, "...Left slows it");
+    m.show &= ~MENU_SHOW_MODERN; menu_refresh(&m, &FH);
     /* Controls: the key reference from the host, no touch rows on the desktop */
     goto_row(&m, "Controls"); menu_nav(&m, &FH, MN_OK);
     ck(m.nrows == 4 && !strcmp(m.row[1].label, "Action 1") && !strcmp(m.row[1].value, "Key 1"), "the desktop's Controls page is the key list (+ Back)");
@@ -465,6 +479,9 @@ static void t_menu(void)
     ck(row_of(&mm, "Fullscreen") < 0, "no Fullscreen row on a phone");
     ck(row_of(&mm, "Orientation") >= 0, "an Orientation row on a phone");
     ck(row_of(&mm, "Split step") >= 0, "the Split step row on a phone too (the gear menu, #143)");
+    mm.show |= MENU_SHOW_MODERN; menu_nav(&mm, &FH, MN_BACK);
+    ck(row_of(&mm, "Speed") == 1, "Modern UI on a phone: Speed on the main page too");
+    mm.show &= ~MENU_SHOW_MODERN; menu_refresh(&mm, &FH); goto_row(&mm, "Display"); menu_nav(&mm, &FH, MN_OK);
     menu_nav(&mm, &FH, MN_BACK); goto_row(&mm, "Controls"); menu_nav(&mm, &FH, MN_OK);
     menu_activate(&mm, &FH, row_of(&mm, "Vibrate on press"));
     ck(fh.haptics == 1, "Vibrate on press is a toggle through the host");
@@ -543,6 +560,15 @@ static void t_menu(void)
     config_render(&c, buf, sizeof buf);
     ck(strstr(buf, "fast_talk=1\n") != NULL, "fast_talk=1 is written back");
     { Config z; config_init(&z); config_parse(&z, "fast_talk=off\n"); ck(z.fast_talk == 0, "fast_talk=off is 0"); }
+    /* #145: speed, FF33 1..10 as --speed; #152: modern_ui, a boolean; both unset and unwritten until set */
+    ck(c.speed == -1 && c.modern_ui == -1 && !strstr(buf, "speed=") && !strstr(buf, "modern_ui"), "speed and modern_ui start unset and are not written");
+    ck(config_set(&c, "speed", "4") == 1 && c.speed == 4, "speed=4 (the F9 digit 6)");
+    ck(config_set(&c, "speed", "0") == 0 && config_set(&c, "speed", "11") == 0 && config_set(&c, "speed", "fast") == 0 && c.speed == 4,
+       "speed outside 1..10 is refused and leaves it");
+    ck(config_set(&c, "modern_ui", "on") == 1 && c.modern_ui == 1 && config_set(&c, "modern_ui", "2") == 0 && c.modern_ui == 1, "modern_ui is a boolean");
+    config_render(&c, buf, sizeof buf);
+    ck(strstr(buf, "speed=4\n") && strstr(buf, "modern_ui=1\n"), "both are written back");
+    { Config z; config_init(&z); config_parse(&z, "speed=10\nmodern_ui=0\n"); ck(z.speed == 10 && z.modern_ui == 0, "...and read again"); }
 }
 
 int main(void)

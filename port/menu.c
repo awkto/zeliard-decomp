@@ -8,10 +8,12 @@
 #define N(a) (int)(sizeof (a) / sizeof (a)[0])
 #define D MENU_SHOW_DESKTOP
 #define M MENU_SHOW_MOBILE
+#define U MENU_SHOW_MODERN
 
 /* -------------------------------------------------------------- the tree */
 static const MenuItem p_main[] = {
     { MK_ACTION,  MI_RESUME,    0, "Resume",        0,           0, 0, 0, 0, "Esc", NULL },
+    { MK_SLIDER,  MI_SPEED,     0, "Speed",         0,           0, 9, 1, U, "F9", NULL },   /* Modern UI (#145): one step from the game, left / right live */
     { MK_SUBMENU, MI_NONE,      0, "Save state",    MP_SAVE,     0, 0, 0, 0, "Ctrl+1-9", NULL },
     { MK_SUBMENU, MI_NONE,      0, "Load state",    MP_LOAD,     0, 0, 0, 0, "Alt+1-9", NULL },
     { MK_SUBMENU, MI_NONE,      0, "Display",       MP_DISPLAY,  0, 0, 0, 0, NULL, NULL },
@@ -68,6 +70,7 @@ static const MenuItem p_audio[] = {
 };
 static const MenuItem p_game[] = {
     { MK_SLIDER, MI_SPEED, 0, "Speed",         0, 0, 9, 1, 0, "F9", NULL },
+    { MK_TOGGLE, MI_MODERN_UI, 0, "Modern UI", 0, 0, 1, 1, 0, NULL, NULL },   /* #152: nothing in play needs a keyboard */
     { MK_INFO,   MI_TEXT,  0, "Combo attack",  0, 0, 0, 0, D, NULL, "hold A" },
     { MK_INFO,   MI_TEXT,  0, "Auto-fire",     0, 0, 0, 0, D, NULL, "hold S" },
     { MK_INFO,   MI_TEXT,  0, "Held thrust",   0, 0, 0, 0, D, NULL, "Down + S" },
