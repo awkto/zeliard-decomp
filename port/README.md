@@ -55,7 +55,7 @@ make                 # port/zeliard (SDL2 if pkg-config/sdl2-config finds it, el
 make test            # physics (194) + combat/AI (256) + town (176) + boss (642) + shop (205)
                      #   + status (93) + playthrough (207) + audio (412) + cutscene (52)
                      #   + video (198) + config (177) + sync (144) + mapview (113) + smooth (226)
-                     #   + legend (149) = 3244 assertions.  Needs no game files:
+                     #   + legend (149) + prompt (62) = 3306 assertions.  Needs no game files:
                      #   every binary skips its data half when zeliard/ is not there.
 make verify          # 235 headless renders diffed against the DOSBox captures in docs/screenshots/,
                      #   plus the gd decoders vs tools/grp2png.py over all 31 intro/ending resources
@@ -293,7 +293,8 @@ entered at the saved column, from the cavern too: the same path as `--load`.  Es
 backs out (a port courtesy, the original has no way out).  `restore.c` owns the dialog; it is
 modal over the frozen frame and presentation only.  Differences: not honoured inside a shop, the
 status screen or an NPC dialogue box (their wait loops are not re-entered), and not under
-`--trace`; the dialog ignores key remapping and the controller.
+`--trace`; the dialog ignores key remapping, and the controller unless Modern UI is on (below:
+*Modern UI and the prompts*).
 
 **F9 Speed change** (#116) is the kernel's `[114]` (STICK 07B6), polled in the same per-frame chain
 as the pause and F7 services (fight.bin 715F, town.bin 68CD, select.bin AA5D).  It draws the same
@@ -318,6 +319,41 @@ and the keypad.  `speed.c` owns the dialog; headless, the `--script` token `S` p
 tokens after it are the dialog's keys (`'7` = a digit, any other token = "any key"), a port-only
 token like `F` (docs/HARNESS.md §2); `test_playthrough` covers the dialog.  The kernel's box
 spins on `FF18`/`FF29` with no poll site, so no oracle scenario can reach it.
+
+**Modern UI and the prompts** (#152 step 2).  Under Modern UI (below, the touch controls) the four
+prompts that read typed keys also answer the stick and two buttons, so normal play never needs a
+keyboard.  **OK** is the sword: pad **A** or the sword binding (X), touch **SWORD**, Enter.  **BACK**
+is the magic: pad **B** or the magic binding (Y), touch **MAGIC**, Esc.  A line over the bottom of
+the picture says which control does what, for the device used last: *A: YES   B: NO* with a pad,
+*SWORD: YES   MAGIC: NO* by touch, *ENTER: YES   ESC: NO* on a keyboard.  The touch SWORD / MAGIC
+read YES / NO, OK / BACK or PICK / BACK to match.  Pad Start still opens the menu.
+- F7 *Sure?(Y/N)*: OK is **Y**, BACK is **N**.  The strip's two big Y and N keys stay, and Y / N
+  on a keyboard still work.
+- F7 *Input name:* becomes a slot picker.  It opens on the running game's own file, so OK reloads
+  that file and not *Re-Start*.  Up / Down (d-pad, stick, arrows) move the list and copy the
+  highlighted name into the box, which is the original's Up / Down then Space.  OK loads that name
+  (Enter), and BACK closes the dialog (the port's Esc).  A tap on a row selects it and a second tap
+  loads it, as before.  *User File / Not Found* takes either button.  No typing is needed, so the
+  strip is empty, but a keyboard can still type a name.
+- F9 *Select 0-9:*: Up / Down (or Right / Left) change a digit shown in the box with a caret
+  under it.  It starts at the current speed.  OK types that digit, and BACK closes the box.  The
+  digits 1-9 stay on the strip, and the menu's Speed row and the strip's − / + remain the easier
+  way.
+- The sage's *Input name:* (kenjpro A559) has the engine's own file list.  Up / Down choose and
+  SWORD (pad X, Space) copies the name, as in the original.  Pad **A** (or Back, or the touch ENTER
+  pill, which reads OK) is Enter and saves.  Pad **B** (or Y, or touch MAGIC) backs out.  If the box
+  opens empty (a game never saved under a name), the next free name of **HERO1**..**HERO9** is
+  typed into it.  The strip's wide **NEW** key and pad **LB** type that name at any time, replacing
+  what is in the box.
+All of this is a host-side translation into the key codes the dialogs (`restore.c`, `speed.c`)
+already take.  The sage's name goes in as the characters a keyboard would type (eight Backspaces,
+then the letters, into `FF29` = `Town.last_ascii`, one a poll), so the flow, the timing and the
+`NAME.USR` written are the original's.  `prompt.c` holds the logic (pure C, `test_prompt`).
+Headless runs, `--script` and `--trace` never reach it: every tests/scenarios trace is
+byte-identical with `--modern-ui` and without.  Modern UI off changes nothing, and the pad does
+nothing in the F7 / F9 boxes then.  The shops' own Yes / No questions were already lists (stick
+and sword), and the sync dialog's Up / Down / Enter also take the pad's d-pad, stick, A and B
+under Modern UI.
 
 ### Town (town.bin)
 
@@ -1041,9 +1077,11 @@ scroll_row 61).  The map header's own start (26,16) is a different entry; use
   (the key still opens it).  What the old digits and Y / N did — they only ever typed into the
   original's own prompts — is kept by showing exactly those keys while a prompt reads them
   (`touch_set_keys`, main.c `touch_prompt_keys`): F7's *Sure?(Y/N)* gets two big **Y** and **N**
-  keys, F9's *Select 0-9:* the digits 1-9, the name boxes (F7's *Input name:* and the sage's save
-  name, `shop_text_entry`) 1-9 Y N; a dialog that reads no keys shows an empty strip.  Modern UI
-  off leaves the strip, the SPD pill and the menu exactly as before.
+  keys, F9's *Select 0-9:* the digits 1-9, the sage's save name (`shop_text_entry`) one wide **NEW**
+  key (#152 step 2: the next free HERO1..9); F7's *Input name:* is a picker that needs no keys, and
+  a dialog that reads no keys shows an empty strip.  How each prompt answers the pad and touch is
+  under *Modern UI and the prompts* above.  Modern UI off leaves the strip, the SPD pill and the
+  menu exactly as before.
   The layout, hit-test, stick sectors and finger state are pure C (no SDL calls);
   `test_touch` unit-tests them (every control's hit, the strip / pill / cluster order,
   multi-finger independence, the stick zones and diagonals, the panel and pillar layouts at
@@ -1053,6 +1091,10 @@ scroll_row 61).  The map header's own start (26,16) is a different entry; use
   `test_present`.  `./test_touch --shot DIR frame.ppm` also renders the overlay over a game
   frame into `DIR/overlay_*.png` (and the Modern UI strip into `DIR/modern_*.png`) with the SDL
   dummy driver and a software renderer.
+* `prompt.c` / `prompt.h` — Modern UI's answers to the keyboard prompts (#152 step 2, *Modern
+  UI and the prompts* above): which `restore.c` / `speed.c` key a pad or touch input stands for,
+  the F7 picker's opening row, the sage's default name and the bytes that type it, and the hint
+  lines.  Pure C; main.c feeds it and draws the hint in the presentation layer.
 * `platform.c` / `platform.h` — what the port asks of the phone (#139 step 2): a haptic tick
   and the orientation lock, through JNI into `ZeliardActivity` on Android, no-ops elsewhere
   (a desktop window is turned instead when the menu's Orientation row changes).
@@ -1346,6 +1388,13 @@ scroll_row 61).  The map header's own start (26,16) is a different entry; use
   push / pull / `--force` / offline / token flows; and the in-game lifecycle: when
   it pulls, pushes, asks or stays off, the offline path, the Cancel path, the push
   coalescing and a real thread.
+* `test_prompt.c` — 62 assertions over Modern UI's pad / touch answers to the keyboard prompts
+  (#152 step 2, `prompt.c`).  F7 is driven through `restore.c` over a folder of `.usr` files: Y / N
+  by OK / BACK, the picker opening on the player's file (scrolled into view), Up / Down carrying
+  the name into the box, OK loading it, *Not Found* and back, *Re-Start*.  It also covers the F9
+  digit picker through `speed.c`, the sage's default name (the first free HERO1..9) and the bytes
+  that type it (replayed through kenjpro's box rules from four starting names), and the hint lines
+  (set, short, drawable in the OSD font).
 * `tools/compare_shot.py` — playfield diff against a DOSBox capture.
 
 

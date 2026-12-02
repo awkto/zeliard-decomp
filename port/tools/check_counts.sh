@@ -29,7 +29,7 @@ fail=0
 complain() { echo "COUNT DRIFT: $*" >&2; fail=1; }
 
 # the run order of `make test` (matches the recipe)
-names="physics combat town boss shop status playthrough audio cutscene video config sync mapview smooth legend"
+names="physics combat town boss shop status playthrough audio cutscene video config sync mapview smooth legend prompt"
 counts=$(grep -oE '^[0-9]+ checks' "$log" | awk '{print $1}')
 n=$(echo "$counts" | wc -w)
 [ "$n" -eq 15 ] || { complain "expected 15 'N checks' lines in $log, found $n"; exit 1; }

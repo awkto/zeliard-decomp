@@ -579,6 +579,30 @@ static void t_modern(void)
     touch_set_keys(&t, TK_DIGITS | TK_YN);
     ck(strip_cells_shown(L) == 11 && L->c[TC_ZOOM].w == 0 && !strcmp(L->c[TC_KEY0 + 10].label, "N"), "a name box: 1..9 Y N, no Z");
     ck(no_overlap(L), "...nothing overlaps");
+    /* #152 step 2: the sage's name box, one wide NEW key; the prompts' SWORD / MAGIC labels */
+    touch_set_keys(&t, TK_NEW);
+    ck(strip_cells_shown(L) == 1 && L->c[TC_KEY0 + 9].x == z0 && L->c[TC_KEY0 + 9].x + L->c[TC_KEY0 + 9].w == nr &&
+       !strcmp(L->c[TC_KEY0 + 9].label, "NEW") && L->c[TC_SPDDN].w == 0, "the sage's box: one NEW key over the whole strip");
+    ck(tap(&t, TC_KEY0 + 9, &e) == TEV_NEWNAME, "...that asks for the default name, not an 'N'");
+    ck(no_overlap(L), "...nothing overlaps");
+    ck(!strcmp(L->c[TC_SWORD].label, "SWORD") && !strcmp(L->c[TC_MAGIC].label, "MAGIC"), "SWORD / MAGIC as ever until a prompt says");
+    touch_set_labels(&t, TL_PICKBACK);
+    ck(!strcmp(L->c[TC_SWORD].label, "PICK") && !strcmp(L->c[TC_MAGIC].label, "BACK") && !strcmp(L->c[TC_ITEMS].label, "OK") &&
+       !strcmp(L->c[TC_JUMP].label, "JUMP"), "the sage's box: PICK, BACK, the ENTER pill reads OK (not a dialog: JUMP stays)");
+    ck(tap(&t, TC_ITEMS, &e) == TEV_ITEMS, "...and still sends Enter");
+    touch_set_labels(&t, TL_CLASSIC);
+    ck(!strcmp(L->c[TC_SWORD].label, "SWORD") && !strcmp(L->c[TC_ITEMS].label, "ENTER"), "classic again: the old labels");
+    touch_set_keys(&t, TK_YN);
+    touch_set_dialog(&t, 1);
+    ck(!strcmp(L->c[TC_SWORD].label, "PICK") && !strcmp(L->c[TC_MAGIC].label, "DEL"), "a dialog, classic labels: PICK / DEL");
+    touch_set_labels(&t, TL_YESNO);
+    ck(!strcmp(L->c[TC_SWORD].label, "YES") && !strcmp(L->c[TC_MAGIC].label, "NO") && !strcmp(L->c[TC_ESC].label, "CANCEL") &&
+       strip_cells_shown(L) == 2, "Sure?(Y/N): SWORD reads YES, MAGIC NO, the big Y / N keys stay");
+    touch_set_labels(&t, TL_OKBACK);
+    ck(!strcmp(L->c[TC_SWORD].label, "OK") && !strcmp(L->c[TC_MAGIC].label, "BACK"), "a list or a digit: OK / BACK");
+    touch_set_labels(&t, 99);
+    ck(t.labels == TL_CLASSIC && !strcmp(L->c[TC_SWORD].label, "PICK"), "an unknown style is classic");
+    touch_set_dialog(&t, 0);
     touch_set_keys(&t, 0);
     touch_set_dialog(&t, 1);
     ck(strip_cells_shown(L) == 0 && L->c[TC_SPDDN].w == 0, "a dialog that reads no keys: an empty strip");
@@ -592,6 +616,9 @@ static void t_modern(void)
        "20:9: the speed on the grid's first row, - and + on the second, in the left column");
     touch_set_keys(&t, TK_YN);
     ck(L->c[TC_KEY0 + 9].y < L->c[TC_KEY0 + 10].y && L->c[TC_KEY0 + 10].x + L->c[TC_KEY0 + 10].w <= cx, "20:9: Y over N");
+    touch_set_keys(&t, TK_NEW);
+    ck(strip_cells_shown(L) == 1 && L->c[TC_KEY0 + 9].x + L->c[TC_KEY0 + 9].w <= cx && L->c[TC_KEY0 + 9].h > 0 && no_overlap(L),
+       "20:9: NEW on the grid, in the left column");
     touch_set_keys(&t, 0);
     touch_set_modern(&t, 0);
     ck(strip_cells_shown(L) == TC_NSTRIP && L->c[TC_SPDVAL].w == 0 && !strcmp(L->c[TC_SPEED].label, "SPD") && tap(&t, TC_SPEED, &e) == TEV_SPEED,
@@ -669,15 +696,18 @@ static int shot(const char *dir, const char *ppm)
             p[0] = (uint8_t)(x * 255 / sw); p[1] = (uint8_t)(y * 255 / sh); p[2] = 120;
         }
     }
-    static const struct { const char *name; int w, h, modern, keys; } shots[] = {
-        { "overlay_landscape_16x9.png", 1280, 720, 0, 0 }, { "overlay_landscape_20x9.png", 1200, 540, 0, 0 },
-        { "overlay_portrait.png", 390, 844, 0, 0 }, { "overlay_tablet_4x3.png", 1024, 768, 0, 0 },
-        { "overlay_phone_sideways.png", 844, 390, 0, 0 },
-        { "overlay_phone_1080x2400.png", 1080, 2400, 0, 0 }, { "overlay_phone_2400x1080.png", 2400, 1080, 0, 0 },
+    static const struct { const char *name; int w, h, modern, keys, labels; } shots[] = {
+        { "overlay_landscape_16x9.png", 1280, 720, 0, 0, 0 }, { "overlay_landscape_20x9.png", 1200, 540, 0, 0, 0 },
+        { "overlay_portrait.png", 390, 844, 0, 0, 0 }, { "overlay_tablet_4x3.png", 1024, 768, 0, 0, 0 },
+        { "overlay_phone_sideways.png", 844, 390, 0, 0, 0 },
+        { "overlay_phone_1080x2400.png", 1080, 2400, 0, 0, 0 }, { "overlay_phone_2400x1080.png", 2400, 1080, 0, 0, 0 },
         /* Modern UI (#145): the speed strip, a Y / N prompt, a name box */
-        { "modern_phone_1080x2400.png", 1080, 2400, 1, 0 }, { "modern_phone_2400x1080.png", 2400, 1080, 1, 0 },
-        { "modern_yn_1080x2400.png", 1080, 2400, 1, TK_YN }, { "modern_yn_2400x1080.png", 2400, 1080, 1, TK_YN },
-        { "modern_name_1080x2400.png", 1080, 2400, 1, TK_DIGITS | TK_YN }, { "modern_portrait.png", 390, 844, 1, 0 } };
+        { "modern_phone_1080x2400.png", 1080, 2400, 1, 0, 0 }, { "modern_phone_2400x1080.png", 2400, 1080, 1, 0, 0 },
+        { "modern_yn_1080x2400.png", 1080, 2400, 1, TK_YN, 0 }, { "modern_yn_2400x1080.png", 2400, 1080, 1, TK_YN, 0 },
+        { "modern_name_1080x2400.png", 1080, 2400, 1, TK_DIGITS | TK_YN, 0 }, { "modern_portrait.png", 390, 844, 1, 0, 0 },
+        /* #152 step 2: the prompts' labels and the sage's NEW */
+        { "modern_yesno_1080x2400.png", 1080, 2400, 1, TK_YN, TL_YESNO }, { "modern_okback_2400x1080.png", 2400, 1080, 1, TK_DIGITS, TL_OKBACK },
+        { "modern_sage_1080x2400.png", 1080, 2400, 1, TK_NEW, TL_PICKBACK }, { "modern_sage_2400x1080.png", 2400, 1080, 1, TK_NEW, TL_PICKBACK } };
     for (unsigned s = 0; s < sizeof shots / sizeof shots[0]; s++) {
         int w = shots[s].w, h = shots[s].h;
         present_set_portrait_top(1);
@@ -693,7 +723,8 @@ static int shot(const char *dir, const char *ppm)
         Touch t;
         touch_init(&t, TOUCH_ON, -1, -1);
         { int cx, cy, cw, ch; picture(w, h, &cx, &cy, &cw, &ch); touch_set_content(&t, w, h, cx, cy, cw, ch); }
-        touch_set_modern(&t, shots[s].modern); touch_set_keys(&t, shots[s].keys); touch_set_dialog(&t, shots[s].keys == TK_YN);
+        touch_set_modern(&t, shots[s].modern); touch_set_keys(&t, shots[s].keys);
+        touch_set_dialog(&t, shots[s].keys == TK_YN || shots[s].labels == TL_OKBACK); touch_set_labels(&t, shots[s].labels);
         int x, y;
         /* a thumb pushing up-right on the stick, sword held: shows the pressed look */
         touch_finger_down(&t, 1, t.L.stick_cx, t.L.stick_cy);
