@@ -29,10 +29,23 @@ android {
         }
     }
 
-    // TODO(release signing): debug-signed for now.  A stable release key is a
-    // separate decision; do not reuse the emulated APKs' keystore secrets here.
+    // #143: CI signs every build with this app's own key (android.yml puts it in
+    // ZEL_KEYSTORE), so one APK installs over another.  Without it (a local build,
+    // a fork) Gradle's throwaway debug key is used, as before.
+    def zelKs = System.getenv('ZEL_KEYSTORE')
+    if (zelKs) {
+        signingConfigs {
+            zel {
+                storeFile file(zelKs)
+                storePassword System.getenv('ZEL_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('ZEL_KEY_ALIAS')
+                keyPassword System.getenv('ZEL_KEY_PASSWORD')
+            }
+        }
+    }
     buildTypes {
-        release { minifyEnabled false }
+        debug { if (zelKs) signingConfig signingConfigs.zel }
+        release { minifyEnabled false; if (zelKs) signingConfig signingConfigs.zel }
     }
     lint { abortOnError false }
     compileOptions {

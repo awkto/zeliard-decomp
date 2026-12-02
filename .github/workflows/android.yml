@@ -8,9 +8,11 @@
 # * push to ci/android*  -> build only, APK as a workflow artifact.
 # * workflow_dispatch    -> same, artifact only.
 #
-# TODO(release signing): the APK is debug-signed.  The emulated APKs' keystore
-# secrets are deliberately NOT used here; a stable key for this app is a
-# separate decision.
+# Signing (#143): every build -- tag, branch or dispatch -- is signed with this
+# app's own key (repo secrets ANDROID_KEYSTORE_*; the master copy is in the
+# maintainer's secret store), so one APK installs over another without an
+# uninstall.  A fork's build has no secrets and falls back to the throwaway
+# debug key.  The emulated APKs have their own, separate key.
 name: Android APK
 
 on:
@@ -62,14 +64,34 @@ jobs:
         run: |
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then V="${GITHUB_REF#refs/tags/v}"; else V="$(git describe --tags --always)"; fi
           echo "version=$V" >> "$GITHUB_OUTPUT"
-          if [[ "$V" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+) ]]; then
-            echo "code=$(( ${BASH_REMATCH[1]}*10000 + ${BASH_REMATCH[2]}*100 + ${BASH_REMATCH[3]} ))" >> "$GITHUB_OUTPUT"
+          # versionCode only ever grows, so an update never looks like a downgrade:
+          # (last native tag vX.Y.Z as XYYZZ) * 1000 + commits since it.  v0.19.0 is
+          # 1900000, a build 7 commits later 1900007, v0.20.0 2000000.
+          D="$(git describe --tags --match 'v[0-9]*' --long 2>/dev/null || echo v0.0.0-0-g0)"
+          if [[ "$D" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+).*-([0-9]+)-g[0-9a-f]+$ ]]; then
+            echo "code=$(( (${BASH_REMATCH[1]}*10000 + ${BASH_REMATCH[2]}*100 + ${BASH_REMATCH[3]}) * 1000 + ${BASH_REMATCH[4]} ))" >> "$GITHUB_OUTPUT"
           else
             echo "code=$(( 90000 + GITHUB_RUN_NUMBER ))" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Signing key
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KS_B64" ]; then
+            printf %s "$KS_B64" | base64 -d > "$RUNNER_TEMP/zeliard-decomp.keystore"
+            echo "ZEL_KEYSTORE=$RUNNER_TEMP/zeliard-decomp.keystore" >> "$GITHUB_ENV"
+            echo "signed with the app key"
+          else
+            echo "::warning::no ANDROID_KEYSTORE_BASE64 secret: the APK uses the throwaway debug key"
+          fi
+
       - name: Assemble debug APK
         working-directory: packaging/android
+        env:
+          ZEL_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ZEL_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ZEL_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: gradle --no-daemon assembleDebug -PzeliardVersionCode=${{ steps.ver.outputs.code }} -PzeliardVersionName=${{ steps.ver.outputs.version }}
 
       - name: Name the APK, list its contents
