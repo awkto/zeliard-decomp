@@ -126,6 +126,13 @@ typedef struct {
     int         zoom_lit;                /* the Z key shows the zoom is on (drawing only) */
     void       *cache;                   /* SDL: an SDL_Texture * holding the drawn controls, redrawn only */
     int         cache_sig[16];           /* ...when this signature of what they show changes */
+    /* #143: what was pressed since the last touch_take().  The game reads the controls once a step (~67-84 ms) and a
+     * level read there loses a tap that starts and ends in between; these remember it until the step has seen it. */
+    uint8_t     latch_btns;              /* sword / magic bits pressed (the engine's button byte) */
+    uint8_t     latch_dirs;              /* JUMP (UP) / COMBO (UP+DOWN) pressed */
+    uint8_t     latch_stick;             /* stick directions newly pushed (an edge, not the level) */
+    uint8_t     stick_now;               /* ...against the stick's level at its last move */
+    int         latch_sword, latch_combo;
 } Touch;
 
 /* size_pct / opacity_pct < 0 take the defaults (100 / 50). */
@@ -166,6 +173,12 @@ int     touch_combo_held(const Touch *t);            /* the COMBO button is down
 int     touch_menu_held(const Touch *t);
 int     touch_turbo_held(const Touch *t);            /* the TURBO button is down */
 int     touch_ctl_down(const Touch *t, int ctl);     /* is a finger on it? */
+/* #143: the once-a-step read.  Each field is the level (as the calls above) OR anything pressed since the previous
+ * take, so a tap shorter than a step counts once; the take clears that memory.  A hold reads exactly as the level
+ * does: the stick's remembered directions only count when the stick is neutral at the take (a flick), so a held
+ * stick that wobbles still steers where it points.  `s` NULL only forgets (a dialog / pause took the fingers). */
+typedef struct { uint8_t dirs, buttons; int sword, combo; } TouchSample;
+void    touch_take(Touch *t, TouchSample *s);
 /* The joystick knob position (window pixels), clamped to the ring; the base
  * centre when no finger holds the stick. */
 void    touch_knob(const Touch *t, int *x, int *y);

@@ -181,6 +181,8 @@ typedef struct {
     int      mv_tap_x, mv_tap_y, mv_moved; Uint32 mv_tap_t, mv_last_tap;
     int      pf_zoom;                   /* ...and what the last present_frame did, for the viewer's redraw */
     int      pf_w, pf_h;                /* the last picture size present_frame drew, so the viewer can redraw under itself */
+    Uint64   pres_pc;                   /* #143: when the last present began (SDL_GetPerformanceCounter) */
+    double   disp_ms;                   /* #143: the display's refresh period, ms (60 Hz when SDL does not say) */
 #ifdef ZEL_MENU
     MenuUI   menu;                      /* #139: the in-game menu; up exactly while paused by Esc / Back / Start */
     MenuHost menu_host;
@@ -1112,12 +1114,28 @@ static void aspect_set(App *a, int square)
 }
 #endif
 
+static void present_out(App *a, int sw, int sh, int dump);
 static void present_frame(App *a, int sw, int sh)
 {
     a->pf_w = sw; a->pf_h = sh; a->pf_zoom = a->zoomable;
+    if (turbo_skip(a)) return;               /* fast-forward: most pictures are never drawn */
+    present_out(a, sw, sh, 1);
+}
+/* #143: put the picture already in a->tex on screen again, with the controls, OSD and map viewer as they are NOW.
+ * Nothing of the game is redrawn and the fast-forward count is not touched, so the engine cannot tell; this is
+ * what lets a finger on the stick show within one display refresh instead of at the next game step. */
+static void present_hold(App *a)
+{
+    int z = a->zoomable;
+    a->zoomable = a->pf_zoom;
+    present_out(a, a->pf_w, a->pf_h, 0);
+    a->zoomable = z;
+}
+static void present_out(App *a, int sw, int sh, int dump)
+{
     int dw = sw, dh = sh;
     int zoomed = a->zoom == ZOOM_CROP && a->zoomable;
-    if (turbo_skip(a)) return;               /* fast-forward: most pictures are never drawn */
+    a->pres_pc = SDL_GetPerformanceCounter();
     if (!a->square) video_display_size(a->video, &dw, &dh);
     {   /* the wide cavern frame (#126) is wider (and at the zoom-out levels taller) than its driver's screen: same pixel shape, more of them */
         int vw0, vh0;
@@ -1148,7 +1166,9 @@ static void present_frame(App *a, int sw, int sh)
     if (menu_ui_open(&a->menu)) menu_ui_draw(&a->menu, &a->menu_host, a->ren);   /* #139: the menu owns the screen and the fingers */
 #endif
 #ifndef __EMSCRIPTEN__
-    present_dump(a);
+    if (dump) present_dump(a);               /* a held picture is the same picture: the dump keeps one file per picture */
+#else
+    (void)dump;
 #endif
     SDL_RenderPresent(a->ren);
 }
@@ -1628,6 +1648,7 @@ static void pump_events(App *a, Game *g)
         for (int i = 0; i < 4; i++) if ((tdirs & dm[i].dir) && !(a->touch_prev_dirs & dm[i].dir) && a->rest_qn < 16) a->rest_q[a->rest_qn++] = dm[i].sym;
         if ((nb & 1) && a->rest_qn < 16) a->rest_q[a->rest_qn++] = SDLK_SPACE;
         if ((nb & 2) && a->rest_qn < 16) a->rest_q[a->rest_qn++] = SDLK_BACKSPACE;
+        touch_take(&a->touch, NULL);             /* #143: a dialog's taps were keys; the next game step must not see them again */
     }
     a->touch_prev_dirs = tdirs;
     a->touch_prev_btn = touch_buttons(&a->touch);
@@ -1823,6 +1844,13 @@ static void frame_wait_to(App *a, Game *g, Uint64 *next, Uint64 *stop)
     Uint64 freq = SDL_GetPerformanceFrequency(), now;
 #ifdef __EMSCRIPTEN__
     int slept = 0;
+#else
+    if (a->win && !a->headless) {            /* #143: the hold presents' pace; asked each frame, a window can change screens */
+        SDL_DisplayMode dm;
+        int di = SDL_GetWindowDisplayIndex(a->win);
+        a->disp_ms = (di >= 0 && SDL_GetCurrentDisplayMode(di, &dm) == 0 && dm.refresh_rate >= 30 && dm.refresh_rate <= 500)
+                   ? 1000.0 / dm.refresh_rate : 1000.0 / 60;
+    }
 #endif
     for (;;) {
         pump_events(a, g);
@@ -1862,8 +1890,9 @@ static void frame_wait_to(App *a, Game *g, Uint64 *next, Uint64 *stop)
         }
         if (due) break;
         Uint64 rem = (*stop - now) * 1000 / freq;
-        if ((a->scene == 1 || a->scene == 2) && g) smooth_tick(a, g, *next, frame_period_ms(a, a->frame_ms));
+        int sm_drew = (a->scene == 1 || a->scene == 2) && g && smooth_tick(a, g, *next, frame_period_ms(a, a->frame_ms));
 #ifdef __EMSCRIPTEN__
+        (void)sm_drew;
         slept = 1;
         if (sm_scene) {
             smooth_vs_init();           /* smooth: wake at the display's rate (in its callback), or after the deadline if frames have stopped */
@@ -1873,6 +1902,22 @@ static void frame_wait_to(App *a, Game *g, Uint64 *next, Uint64 *stop)
             emscripten_sleep((unsigned)(rem ? rem : 1));    /* ASYNCIFY: sleep to the frame deadline in the browser instead of spinning */
         }
 #else
+        /* #143: present every display refresh while the step waits.  The game still moves once a step on this timer
+         * (the deadline is untouched), but the touch overlay (the stick knob, a pressed button), the OSD and the map
+         * viewer's town note are drawn over the held picture each refresh, instead of 12-15 times a second.
+         *  - Paced by the display period since the last present began, not by letting a vsync'd present block on its
+         *    own: presenting as fast as the swap allows fills the swap chain, and every step's picture would then wait
+         *    one or two refreshes in the queue behind held ones.  At or under the display rate the queue stays empty
+         *    and the step's picture goes out on the next refresh, as before.  A GPU with vsync off cannot busy-loop.
+         *  - Never within a refresh of the deadline, so a present that does block cannot make the step late.
+         *  - Not in fast-forward (its own pictures come faster than this), nor while smooth scrolling slides a step:
+         *    smooth_tick presents the in-between pictures then, and two presents in one refresh would fight. */
+        if (a->ren && !a->headless && !a->turbo && !a->sm_live && !sm_drew && a->pf_w > 0 && a->disp_ms > 0) {
+            Uint64 pc = SDL_GetPerformanceCounter();
+            double since = (double)(pc - a->pres_pc) * 1000.0 / (double)freq;
+            double left = (double)(int64_t)(*stop - pc) * 1000.0 / (double)freq;
+            if (since >= a->disp_ms && left > a->disp_ms + 1.0) { present_hold(a); continue; }
+        }
         SDL_Delay(rem > 2 ? 1 : 0);
 #endif
     }
@@ -3124,17 +3169,20 @@ static void present(Game *g)
     audio_hotkeys(a, k);
     /* Paused: hand the engine a frame of nothing rather than the keys the
      * player is using to talk to the pause screen. */
-    if (a->paused) { autoatk_reset(&a->atk); g->dirs = 0; set_buttons(g, 0); g->menu_key = 0; return; }
+    if (a->paused) { touch_take(&a->touch, NULL); autoatk_reset(&a->atk); g->dirs = 0; set_buttons(g, 0); g->menu_key = 0; return; }
+    /* #143: the controls as held now OR tapped since the last step, so a tap shorter than the step is not lost */
+    TouchSample ts;
+    touch_take(&a->touch, &ts);
     uint8_t d = pad_dirs(a);
     d |= key_dirs(a, k, 0);
-    d |= touch_dirs(&a->touch);
+    d |= ts.dirs;
     g->dirs = d;
     uint8_t b = pad_btns(a);
     int combo = a->sk_combo;
     b |= key_btns(a, k, 0, combo);
-    b |= touch_buttons(&a->touch) & ~1;          /* #139: the touch SWORD is the auto-fire (S), as on the shipped apps */
-    autoatk_step(&a->atk, input_key_down(&a->in, ACT_COMBO, 0, k, combo) || touch_combo_held(&a->touch),
-                 input_key_down(&a->in, ACT_AUTOFIRE, 0, k, combo) || touch_sword_held(&a->touch), &g->dirs, &b);
+    b |= ts.buttons & ~1;                        /* #139: the touch SWORD is the auto-fire (S), as on the shipped apps */
+    autoatk_step(&a->atk, input_key_down(&a->in, ACT_COMBO, 0, k, combo) || ts.combo,
+                 input_key_down(&a->in, ACT_AUTOFIRE, 0, k, combo) || ts.sword, &g->dirs, &b);
     set_buttons(g, b);
     g->menu_key = (uint8_t)(key_menu(a, k, 0) || pad_menu(a));   /* FF18 bit0 */
     /* test hook (#138): ZEL_LIVE_SCRIPT=TOKENS adds --script-style input to a windowed cavern run, one token-frame a
@@ -3238,18 +3286,20 @@ static void town_present(Town *t)
     if (t->dsv_pic) return;                             /* a dissolve pass reads no keys */
     const Uint8 *k = SDL_GetKeyboardState(NULL);
     audio_hotkeys(a, k);
-    if (a->paused) { autoatk_reset(&a->atk); t->dirs = 0; t->buttons = 0; t->menu_key = 0; return; }
+    if (a->paused) { touch_take(&a->touch, NULL); autoatk_reset(&a->atk); t->dirs = 0; t->buttons = 0; t->menu_key = 0; return; }
+    TouchSample ts;                          /* #143: held now OR tapped since the last step, as in the cavern */
+    touch_take(&a->touch, &ts);
     uint8_t d = pad_dirs(a);
     d |= key_dirs(a, k, 1);
-    d |= touch_dirs(&a->touch);
+    d |= ts.dirs;
     t->dirs = d;
     uint8_t b = pad_btns(a);
     int combo = a->sk_combo;
     b |= key_btns(a, k, 1, combo);
-    b |= touch_buttons(&a->touch);
+    b |= ts.buttons;
     {   /* the A / S keys are cavern-only (Up is a door here); the touch Combo keeps its old town behaviour */
         uint8_t td = d;
-        autoatk_step(&a->atk, touch_combo_held(&a->touch), 0, &td, &b);
+        autoatk_step(&a->atk, ts.combo, 0, &td, &b);
         t->dirs = td;
     }
     if (a->live_script) {               /* ZEL_LIVE_SCRIPT (test hook, #138), as in the cavern */

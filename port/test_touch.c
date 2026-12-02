@@ -337,6 +337,138 @@ static void t_fingers(void)
     ck(touch_dirs(&t) == 0, "twenty fingers on nothing is harmless");
 }
 
+/* #143: the game reads the controls once a step; a tap between two reads must count once, a hold exactly as the level */
+static void t_latch(void)
+{
+    printf("tap latch       ");
+    Touch t;
+    TouchSample s;
+    touch_init(&t, TOUCH_ON, -1, -1);
+    touch_resize(&t, 1280, 720);
+    const TouchLayout *L = &t.L;
+    int x, y;
+    const int r7 = L->stick_r * 7 / 10;
+
+    touch_take(&t, &s);
+    ck(s.dirs == 0 && s.buttons == 0 && !s.sword && !s.combo, "nothing pressed: an empty sample");
+
+    /* SWORD tapped and lifted between two reads */
+    centre(L, TC_SWORD, &x, &y);
+    touch_finger_down(&t, 1, x, y);
+    touch_finger_up(&t, 1);
+    ck(touch_buttons(&t) == 0 && !touch_sword_held(&t), "the level calls still say nothing is held");
+    touch_take(&t, &s);
+    ck(s.buttons == 1 && s.sword, "a sword tap shorter than a step reaches that step (button bit and auto-fire)");
+    touch_take(&t, &s);
+    ck(s.buttons == 0 && !s.sword, "...once: the next step sees nothing");
+
+    /* SWORD held over three reads, then lifted: the level, no extra step */
+    touch_finger_down(&t, 2, x, y);
+    int held = 1;
+    for (int i = 0; i < 3; i++) { touch_take(&t, &s); held &= s.buttons == 1 && s.sword; }
+    ck(held, "a held sword reads as held on every step");
+    touch_finger_up(&t, 2);
+    touch_take(&t, &s);
+    ck(s.buttons == 0 && !s.sword, "lifting a held sword is not a new press: the step after reads nothing");
+
+    /* MAGIC tap */
+    centre(L, TC_MAGIC, &x, &y);
+    touch_finger_down(&t, 3, x, y);
+    touch_finger_up(&t, 3);
+    touch_take(&t, &s);
+    ck(s.buttons == 2 && !s.sword, "a magic tap counts once");
+    touch_take(&t, &s);
+    ck(s.buttons == 0, "...and is gone after");
+
+    /* JUMP tap: UP for one step */
+    centre(L, TC_JUMP, &x, &y);
+    touch_finger_down(&t, 4, x, y);
+    touch_finger_up(&t, 4);
+    touch_take(&t, &s);
+    ck(s.dirs == DIR_UP && s.buttons == 0, "a jump tap holds UP for one step");
+    touch_take(&t, &s);
+    ck(s.dirs == 0, "...one only");
+
+    /* COMBO tap: UP+DOWN and the combo flag for one step */
+    centre(L, TC_COMBO, &x, &y);
+    touch_finger_down(&t, 5, x, y);
+    touch_finger_up(&t, 5);
+    touch_take(&t, &s);
+    ck(s.dirs == (DIR_UP | DIR_DOWN) && s.combo && s.buttons == 0, "a combo tap: UP+DOWN and the combo pulse for one step");
+    touch_take(&t, &s);
+    ck(s.dirs == 0 && !s.combo, "...one only");
+
+    /* the stick flicked left and let go between two reads */
+    touch_finger_down(&t, 6, L->stick_cx, L->stick_cy);
+    touch_finger_move(&t, 6, L->stick_cx - r7, L->stick_cy);
+    touch_finger_up(&t, 6);
+    touch_take(&t, &s);
+    ck(s.dirs == DIR_LEFT, "a stick flick steers for one step (dirs %#x)", s.dirs);
+    touch_take(&t, &s);
+    ck(s.dirs == 0, "...one only");
+
+    /* the stick held right over reads, then let go: the level, no extra step */
+    touch_finger_down(&t, 7, L->stick_cx, L->stick_cy);
+    touch_finger_move(&t, 7, L->stick_cx + r7, L->stick_cy);
+    held = 1;
+    for (int i = 0; i < 3; i++) { touch_take(&t, &s); held &= s.dirs == DIR_RIGHT; }
+    ck(held, "a held stick reads as held on every step");
+    /* a wobble through up-right and back, inside one step, while still holding right */
+    touch_finger_move(&t, 7, L->stick_cx + r7, L->stick_cy - r7);
+    touch_finger_move(&t, 7, L->stick_cx + r7, L->stick_cy);
+    touch_take(&t, &s);
+    ck(s.dirs == DIR_RIGHT, "a held stick that wobbles steers where it points (dirs %#x)", s.dirs);
+    /* turned from right to left inside one step and held: left, not both */
+    touch_finger_move(&t, 7, L->stick_cx - r7, L->stick_cy);
+    touch_take(&t, &s);
+    ck(s.dirs == DIR_LEFT, "a held stick turned around reads only where it points now (dirs %#x)", s.dirs);
+    touch_finger_up(&t, 7);
+    touch_take(&t, &s);
+    ck(s.dirs == 0, "letting go of a held stick: the next step stops");
+
+    /* a held stick let go and tapped again inside one step: one more step that way */
+    touch_finger_down(&t, 8, L->stick_cx + r7, L->stick_cy);
+    touch_take(&t, &s);
+    touch_finger_up(&t, 8);
+    touch_finger_down(&t, 8, L->stick_cx + r7, L->stick_cy);
+    touch_finger_up(&t, 8);
+    touch_take(&t, &s);
+    ck(s.dirs == DIR_RIGHT, "release-and-tap inside a step is a new press (dirs %#x)", s.dirs);
+    touch_take(&t, &s);
+    ck(s.dirs == 0, "...one only");
+
+    /* the stick held and a sword tapped meanwhile: both */
+    touch_finger_down(&t, 9, L->stick_cx - r7, L->stick_cy);
+    centre(L, TC_SWORD, &x, &y);
+    touch_finger_down(&t, 10, x, y);
+    touch_finger_up(&t, 10);
+    touch_take(&t, &s);
+    ck(s.dirs == DIR_LEFT && s.buttons == 1 && s.sword, "a sword tap while walking: walk and swing");
+    touch_finger_up(&t, 9);
+    touch_take(&t, &s);
+
+    /* forgetting: a NULL take (a dialog or pause had the fingers) and touch_release */
+    touch_finger_down(&t, 11, x, y);
+    touch_finger_up(&t, 11);
+    touch_take(&t, NULL);
+    touch_take(&t, &s);
+    ck(s.buttons == 0 && !s.sword, "a NULL take forgets the tap (a dialog used it)");
+    touch_finger_down(&t, 12, x, y);
+    touch_finger_up(&t, 12);
+    touch_release(&t);
+    touch_take(&t, &s);
+    ck(s.buttons == 0 && !s.sword, "touch_release forgets the tap too");
+
+    /* hidden: nothing, latched or not */
+    touch_init(&t, TOUCH_AUTO, -1, -1);
+    touch_resize(&t, 1280, 720);
+    touch_finger_down(&t, 13, x, y);
+    touch_finger_up(&t, 13);
+    touch_note_other_input(&t);
+    touch_take(&t, &s);
+    ck(s.buttons == 0 && s.dirs == 0, "keyboard use hides the overlay and drops its taps");
+}
+
 static void t_events(void)
 {
     printf("one-shot keys   ");
@@ -511,6 +643,7 @@ int main(int argc, char **argv)
     t_hit();        printf("ok\n");
     t_stick();      printf("ok\n");
     t_fingers();    printf("ok\n");
+    t_latch();      printf("ok\n");
     t_events();     printf("ok\n");
     t_visibility(); printf("ok\n");
     printf("%d checks, %d failures\n", checks, failures);

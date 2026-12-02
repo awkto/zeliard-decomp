@@ -317,7 +317,8 @@ void touch_set_zoom_lit(Touch *t, int on) { t->zoom_lit = on != 0; }
 
 int touch_visible(const Touch *t) { return t->visible && t->mode != TOUCH_OFF; }
 
-static void release_all(Touch *t) { memset(t->f, 0, sizeof t->f); }
+static void forget(Touch *t) { t->latch_btns = t->latch_dirs = t->latch_stick = t->stick_now = 0; t->latch_sword = t->latch_combo = 0; }
+static void release_all(Touch *t) { memset(t->f, 0, sizeof t->f); forget(t); }
 void touch_release(Touch *t) { release_all(t); }
 
 /* #139: the in-game menu's Controls rows.  The mode applies at once (On shows the
@@ -352,6 +353,14 @@ static void push(Touch *t, int kind, char ch)
     if (t->nev < TOUCH_EVQ) { memset(&t->ev[t->nev], 0, sizeof t->ev[0]); t->ev[t->nev].kind = kind; t->ev[t->nev].ch = ch; t->nev++; }
 }
 
+/* #143: a stick finger moved (or came down / lifted): remember the directions it newly pushes */
+static void stick_note(Touch *t, const TouchFinger *f)
+{
+    uint8_t d = (f && f->active) ? (uint8_t)touch_stick_dirs(f->x - t->L.stick_cx, f->y - t->L.stick_cy, t->L.stick_r) : 0;
+    t->latch_stick |= (uint8_t)(d & ~t->stick_now);
+    t->stick_now = d;
+}
+
 void touch_finger_down(Touch *t, long long id, int x, int y)
 {
     if (t->mode == TOUCH_OFF) return;
@@ -364,6 +373,14 @@ void touch_finger_down(Touch *t, long long id, int x, int y)
     f->active = 1; f->id = id; f->x = x; f->y = y;
     f->ctl = touch_hit(&t->L, x, y);
     if (f->ctl != TC_NONE) t->presses++;
+    switch (f->ctl) {                        /* #143: latched until the next step's touch_take */
+    case TC_STICK: stick_note(t, f); break;
+    case TC_SWORD: t->latch_btns |= 1; t->latch_sword = 1; break;
+    case TC_MAGIC: t->latch_btns |= 2; break;
+    case TC_JUMP:  t->latch_dirs |= DIR_UP; break;
+    case TC_COMBO: t->latch_dirs |= DIR_UP | DIR_DOWN; t->latch_combo = 1; break;
+    default: break;
+    }
     switch (f->ctl) {
     case TC_ESC:   push(t, TEV_ESC, 0); break;
     case TC_GEAR:  push(t, TEV_MENU, 0); break;
@@ -386,13 +403,13 @@ void touch_finger_down(Touch *t, long long id, int x, int y)
 void touch_finger_move(Touch *t, long long id, int x, int y)
 {
     TouchFinger *f = find(t, id);
-    if (f) { f->x = x; f->y = y; }          /* the binding never changes */
+    if (f) { f->x = x; f->y = y; if (f->ctl == TC_STICK) stick_note(t, f); }   /* the binding never changes */
 }
 
 void touch_finger_up(Touch *t, long long id)
 {
     TouchFinger *f = find(t, id);
-    if (f) f->active = 0;
+    if (f) { f->active = 0; if (f->ctl == TC_STICK) stick_note(t, NULL); }
 }
 
 void touch_note_other_input(Touch *t)
@@ -436,6 +453,24 @@ uint8_t touch_buttons(const Touch *t)
     if (touch_ctl_down(t, TC_SWORD)) b |= 1;
     if (touch_ctl_down(t, TC_MAGIC)) b |= 2;
     return b;
+}
+
+void touch_take(Touch *t, TouchSample *s)
+{
+    if (s) {
+        memset(s, 0, sizeof *s);
+        if (touch_visible(t)) {
+            const TouchFinger *st = stick_finger(t);
+            uint8_t stick = st ? (uint8_t)touch_stick_dirs(st->x - t->L.stick_cx, st->y - t->L.stick_cy, t->L.stick_r) : 0;
+            s->dirs    = (uint8_t)(touch_dirs(t) | t->latch_dirs | (stick ? 0 : t->latch_stick));
+            s->buttons = (uint8_t)(touch_buttons(t) | t->latch_btns);
+            s->sword   = touch_sword_held(t) || t->latch_sword;
+            s->combo   = touch_combo_held(t) || t->latch_combo;
+        }
+    }
+    uint8_t now = t->stick_now;
+    forget(t);
+    t->stick_now = now;                      /* the level stays: only a new push after this take latches */
 }
 
 int touch_sword_held(const Touch *t) { return touch_visible(t) && touch_ctl_down(t, TC_SWORD); }

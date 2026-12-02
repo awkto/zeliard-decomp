@@ -945,7 +945,9 @@ scroll_row 61).  The map header's own start (26,16) is a different entry; use
   The layout, hit-test, stick sectors and finger state are pure C (no SDL calls);
   `test_touch` unit-tests them (every control's hit, the strip / pill / cluster order,
   multi-finger independence, the stick zones and diagonals, the panel and pillar layouts at
-  1080x2400 / 2400x1080 and smaller), built and run separately from `make test` like
+  1080x2400 / 2400x1080 and smaller, and the tap latch of #143: the game reads the controls
+  once a step, so a tap that starts and ends between two reads still counts once, while a hold
+  reads exactly as before), built and run separately from `make test` like
   `test_present`.  `./test_touch --shot DIR frame.ppm` also renders the overlay over a game
   frame into `DIR/overlay_*.png` with the SDL dummy driver and a software renderer.
 * `platform.c` / `platform.h` — what the port asks of the phone (#139 step 2): a haptic tick
