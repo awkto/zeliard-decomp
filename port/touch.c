@@ -58,8 +58,132 @@ static void labels(TouchLayout *L)
     for (int i = 0; i < TC_NPILLS; i++) strncpy(L->c[TC_PILL0 + i].label, PILL_LABEL[i], sizeof L->c[0].label);
     L->c[TC_GEAR].icon = TI_GEAR;
     L->c[TC_TURBO].icon = TI_FF;
+    if (L->style == TST_MODERN) {            /* #154: the diamond's words and the pad's letters; START, ZOOM */
+        static const struct { int id; const char *s; char b; } F[] = {
+            { TC_JUMP, "JUMP", 'A' }, { TC_SWORD, "ATTACK", 'X' }, { TC_COMBO, "SWIPE", 'Y' }, { TC_MAGIC, "MAGIC", 'B' } };
+        for (unsigned i = 0; i < sizeof F / sizeof F[0]; i++) { strncpy(L->c[F[i].id].label, F[i].s, sizeof L->c[0].label); L->c[F[i].id].badge = F[i].b; }
+        strncpy(L->c[TC_ITEMS].label, "START", sizeof L->c[0].label);
+        strncpy(L->c[TC_SPEED].label, "ZOOM", sizeof L->c[0].label);
+        return;
+    }
     L->c[TC_COMBO].icon = TI_UPDOWN;
     strncpy(L->c[TC_COMBO].sub, "SWORD", sizeof L->c[0].sub);
+}
+
+/* ------------------------------------------------- #154 the modern look */
+int touch_ctl_in_style(int style, int id)
+{
+    if (style != TST_MODERN) return 1;
+    return id != TC_ESC && id != TC_QSAVE && id != TC_QLOAD;
+}
+
+/* the face buttons as an Xbox diamond round (cx, cy): A JUMP bottom, X ATTACK left, Y SWIPE top, B MAGIC right.
+ * The centres sit 1.6 r from the middle, so neighbours are 2.26 r apart: a quarter-radius of air between them. */
+#define DIAMOND_D(r) ((r) * 16 / 10)
+#define DIAMOND_W(r) (2 * DIAMOND_D(r) + 2 * (r))
+static void diamond(TouchLayout *L, int cx, int cy, int r)
+{
+    int d = DIAMOND_D(r);
+    set_circle(L, TC_JUMP,  cx, cy + d, r, "");
+    set_circle(L, TC_SWORD, cx - d, cy, r, "");
+    set_circle(L, TC_COMBO, cx, cy - d, r, "");
+    set_circle(L, TC_MAGIC, cx + d, cy, r, "");
+}
+
+/* the system pills: gear and START at the left, MAP, ZOOM (TC_SPEED) and FF at the right of a row
+ * from x0 to x1 at y; bw x bh each, gap g */
+static void system_row(TouchLayout *L, int x0, int x1, int y, int bw, int bh, int g)
+{
+    set_ctl(L, TC_GEAR,  TSH_RECT, x0, y, bw, bh, "");
+    set_ctl(L, TC_ITEMS, TSH_RECT, x0 + bw + g, y, bw, bh, "");
+    set_ctl(L, TC_TURBO, TSH_RECT, x1 - bw, y, bw, bh, "");
+    set_ctl(L, TC_SPEED, TSH_RECT, x1 - 2 * bw - g, y, bw, bh, "");
+    set_ctl(L, TC_MAP,   TSH_RECT, x1 - 3 * bw - 2 * g, y, bw, bh, "");
+}
+
+/* Portrait: the system row right under the picture (out of the thumbs' way, never pressed by
+ * accident), the strip under it (empty in play unless the game prompts or the speed strip is on),
+ * then the big stick and the diamond low in the panel where the thumbs rest, clear of the
+ * gesture bar.  Stick r = 0.19w, buttons r = 0.095w at 100%. */
+static void build_below_modern(TouchLayout *L, int w, int h, int size_pct)
+{
+    int top = L->cy + L->ch;
+    int pad = w * 25 / 1000, gap = w * 12 / 1000, nudge = w * 30 / 1000;
+    if (pad < 2) pad = 2;
+    L->panel = 1; L->panel_y = top;
+    int maxh = h * 45 / 1000;
+    int bw = w * 16 / 100, bh = w * 8 / 100;
+    if (bh > maxh) bh = maxh;
+    int py = top + pad;
+    system_row(L, pad, w - pad, py, bw, bh, gap);
+    int nw = (w - 2 * pad - gap * (TC_NSTRIP - 1)) / TC_NSTRIP;
+    int nh = nw * 115 / 100;
+    if (nh > maxh) nh = maxh;
+    int ny = py + bh + 2 * gap;
+    for (int i = 0; i < TC_NSTRIP; i++) set_ctl(L, strip_id(i), TSH_RECT, pad + i * (nw + gap), ny, nw, nh, "");
+    int row_top = ny + nh + 3 * gap, row_bot = h - pad - w * 60 / 1000, region = row_bot - row_top;
+    int sr = w * 19 / 100 * size_pct / 100, ar = w * 95 / 1000 * size_pct / 100;
+    if (sr > region * 40 / 100) sr = region * 40 / 100;
+    if (ar > region * 17 / 100) ar = region * 17 / 100;
+    int room = w - 2 * pad - 2 * nudge;
+    while (sr > 8 && ar > 8 && 2 * sr + 2 * gap + DIAMOND_W(ar) > room) { sr = sr * 95 / 100; ar = ar * 95 / 100; }
+    int block = 2 * sr > DIAMOND_W(ar) ? 2 * sr : DIAMOND_W(ar);
+    int mid = row_bot - block / 2 - w * 70 / 1000;
+    if (mid - block / 2 < row_top) mid = row_top + block / 2;
+    stick_at(L, pad + nudge + sr, mid, sr);
+    diamond(L, w - pad - nudge - DIAMOND_W(ar) / 2, mid, ar);
+    L->unit = ar;
+}
+
+/* Landscape beside the picture: gear + START over the strip's 4 x 3 grid and the stick in the
+ * left column; MAP, ZOOM, FF over the diamond in the right one. */
+static void build_pillars_modern(TouchLayout *L, int w, int h, int u)
+{
+    int m = u / 2, pl = L->cx, pr = w - L->cx - L->cw;
+    int bw = u * 3 / 2, bh = u * 4 / 5, bg = u / 5;
+    if (3 * bw + 2 * bg > pr - 2 * m) bw = (pr - 2 * m - 2 * bg) / 3;
+    if (2 * bw + bg > pl - 2 * m) bw = (pl - 2 * m - bg) / 2;
+    int lx = (pl - (2 * bw + bg)) / 2;
+    set_ctl(L, TC_GEAR,  TSH_RECT, lx, m, bw, bh, "");
+    set_ctl(L, TC_ITEMS, TSH_RECT, lx + bw + bg, m, bw, bh, "");
+    int rx = L->cx + L->cw + (pr - (3 * bw + 2 * bg)) / 2;
+    set_ctl(L, TC_MAP,   TSH_RECT, rx, m, bw, bh, "");
+    set_ctl(L, TC_SPEED, TSH_RECT, rx + bw + bg, m, bw, bh, "");
+    set_ctl(L, TC_TURBO, TSH_RECT, rx + 2 * (bw + bg), m, bw, bh, "");
+    int sr = u * 8 / 5;
+    stick_at(L, pl / 2, h - m - sr, sr);
+    int cell = u * 95 / 100, mc = (pl - 2 * m) * 100 / 436;
+    if (cell > mc) cell = mc;
+    int y0 = m + bh + 2 * bg, ybot = h - m - 2 * sr - bg;           /* the grid sits between the pills and the stick */
+    int mh = (ybot - y0) * 100 / 324;                                /* 3 cells + 2 gaps of 12% */
+    if (cell > mh) cell = mh;
+    if (cell < 4) cell = 4;
+    int g = cell * 12 / 100, x0 = (pl - (4 * cell + 3 * g)) / 2;
+    for (int i = 0; i < TC_NSTRIP; i++)
+        set_ctl(L, strip_id(i), TSH_RECT, x0 + (i % 4) * (cell + g), y0 + (i / 4) * (cell + g), cell, cell, "");
+    int ar = u * 8 / 10;
+    diamond(L, L->cx + L->cw + pr / 2, h - m - DIAMOND_D(ar) - ar, ar);
+}
+
+/* Over the picture (no free space): stick bottom-left, diamond bottom-right, the strip along the
+ * top and the five pills under it. */
+static void build_overlay_modern(TouchLayout *L, int w, int h, int u)
+{
+    int m = u / 2;
+    stick_at(L, m + u * 8 / 5, h - m - u * 8 / 5, u * 8 / 5);
+    int ar = u * 9 / 10;
+    diamond(L, w - m - DIAMOND_W(ar) / 2, h - m - DIAMOND_D(ar) - ar, ar);
+    int aw = w - 2 * m;
+    int cell = u * 95 / 100, maxcell = aw * 100 / (TC_NSTRIP * 100 + (TC_NSTRIP - 1) * 12);
+    if (cell > maxcell) cell = maxcell;
+    if (cell < 4) cell = 4;
+    int g = cell * 12 / 100, sw = TC_NSTRIP * cell + (TC_NSTRIP - 1) * g;
+    for (int i = 0; i < TC_NSTRIP; i++) set_ctl(L, strip_id(i), TSH_RECT, (w - sw) / 2 + i * (cell + g), u / 4, cell, cell, "");
+    int bw = u * 3 / 2, bh = u * 4 / 5, bg = u / 5;
+    if (5 * bw + 4 * bg > aw) bw = (aw - 4 * bg) / 5;
+    int py = L->c[TC_ZOOM].y + L->c[TC_ZOOM].h + bg, px = (w - (5 * bw + 4 * bg)) / 2;
+    static const int ORDER[5] = { TC_GEAR, TC_ITEMS, TC_MAP, TC_SPEED, TC_TURBO };
+    for (int i = 0; i < 5; i++) set_ctl(L, ORDER[i], TSH_RECT, px + i * (bw + bg), py, bw, bh, "");
 }
 
 /* Portrait, the panel below the picture (TouchOverlayView.kt's arrangement and
@@ -158,23 +282,33 @@ static int layout_ok(const TouchLayout *L)
 {
     for (int i = 0; i < TC_SPDDN; i++) {                 /* - SPEED + are regrouped cells (strip_dress) */
         const TouchCtl *a = &L->c[i];
+        if (!touch_ctl_in_style(L->style, i)) continue;  /* #154: not in this look (no size) */
         if (a->w <= 0 || a->x < 0 || a->y < 0 || a->x + a->w > L->win_w || a->y + a->h > L->win_h) return 0;
         if (meets(a, L->cx, L->cy, L->cw, L->ch)) return 0;
-        for (int j = i + 1; j < TC_SPDDN; j++)
-            if (meets(a, L->c[j].x, L->c[j].y, L->c[j].w, L->c[j].h)) return 0;
+        for (int j = i + 1; j < TC_SPDDN; j++) {
+            const TouchCtl *b = &L->c[j];
+            if (!touch_ctl_in_style(L->style, j) || !meets(a, b->x, b->y, b->w, b->h)) continue;
+            if (L->style == TST_MODERN && a->shape == TSH_CIRCLE && b->shape == TSH_CIRCLE) {   /* #154: the diamond's boxes overlap, its discs do not */
+                long dx = (a->x + a->w / 2) - (b->x + b->w / 2), dy = (a->y + a->h / 2) - (b->y + b->h / 2), rr = a->w / 2 + b->w / 2;
+                if (dx * dx + dy * dy >= rr * rr) continue;
+            }
+            return 0;
+        }
     }
     return 1;
 }
 
 static void reset(TouchLayout *L)
 {
-    for (int i = 0; i < TC_COUNT; i++) memset(&L->c[i], 0, sizeof L->c[i]);
+    for (int i = 0; i < TC_COUNT; i++) memset(&L->c[i], 0, sizeof L->c[i]);   /* L->style stays */
     L->overlay = L->panel = 0; L->panel_y = 0;
 }
 
-void touch_layout_in(TouchLayout *L, int w, int h, int size_pct, int cx, int cy, int cw, int ch)
+void touch_layout_style(TouchLayout *L, int w, int h, int size_pct, int cx, int cy, int cw, int ch, int style)
 {
     memset(L, 0, sizeof *L);
+    L->style = style == TST_MODERN ? TST_MODERN : TST_CLASSIC;
+    const int mod = L->style == TST_MODERN;
     if (w < 1) w = 1;
     if (h < 1) h = 1;
     size_pct = clampi(size_pct, TOUCH_SIZE_MIN, TOUCH_SIZE_MAX);
@@ -187,7 +321,7 @@ void touch_layout_in(TouchLayout *L, int w, int h, int size_pct, int cx, int cy,
     int done = 0;
     if (L->cw > 0 && L->ch > 0) {
         if (L->portrait) {
-            build_below(L, w, h, size_pct);
+            if (mod) build_below_modern(L, w, h, size_pct); else build_below(L, w, h, size_pct);
             done = layout_ok(L);
         } else {
             /* pillar columns: the action cluster needs ~5.3 units; shrink the
@@ -197,7 +331,7 @@ void touch_layout_in(TouchLayout *L, int w, int h, int size_pct, int cx, int cy,
             if (ue > u) ue = u;
             if (ue >= 8 && ue * 10 >= u * 7) {
                 L->unit = ue;
-                build_pillars(L, w, h, ue);
+                if (mod) build_pillars_modern(L, w, h, ue); else build_pillars(L, w, h, ue);
                 done = layout_ok(L);
             }
         }
@@ -205,12 +339,17 @@ void touch_layout_in(TouchLayout *L, int w, int h, int size_pct, int cx, int cy,
     if (!done) {
         reset(L);
         L->unit = u;
-        build_overlay(L, w, h, u);
+        if (mod) build_overlay_modern(L, w, h, u); else build_overlay(L, w, h, u);
         L->overlay = 1;
     }
     labels(L);
     for (int i = 0; i < TC_COUNT; i++)
         L->c[i].over = meets(&L->c[i], L->cx, L->cy, L->cw, L->ch);
+}
+
+void touch_layout_in(TouchLayout *L, int w, int h, int size_pct, int cx, int cy, int cw, int ch)
+{
+    touch_layout_style(L, w, h, size_pct, cx, cy, cw, ch, TST_CLASSIC);
 }
 
 void touch_layout(TouchLayout *L, int w, int h, int size_pct)
@@ -297,6 +436,7 @@ static void strip_dress(Touch *t)
     for (int id = TC_SPDDN; id <= TC_SPDUP; id++) memset(&L->c[id], 0, sizeof L->c[id]);
     if (!t->modern || L->c[TC_ZOOM].w <= 0) return;
     strncpy(L->c[TC_SPEED].label, "ZOOM", sizeof L->c[0].label - 1);   /* the zoom's way in, now Z is gone */
+    const int speed_cells = t->style != TST_MODERN || t->speed_strip;   /* #154: the modern look shows the speed only when asked */
     int row = cell(L, 4)->y == cell(L, 0)->y;
     TouchCtl dn = span(L, row ? 0 : 4, row ? 2 : 5), val = span(L, row ? 3 : 0, row ? 8 : 3), up = span(L, row ? 9 : 6, row ? 11 : 7);
     TouchCtl y = span(L, 0, row ? 5 : 3), n = span(L, row ? 6 : 4, row ? 11 : 7);
@@ -318,7 +458,7 @@ static void strip_dress(Touch *t)
         ya.over = nb.over = L->c[TC_ZOOM].over;
         strcpy(ya.label, "Y"); strcpy(nb.label, "N");
         *a = ya; *b = nb;
-    } else if (!keys && !t->dialog) {           /* normal play: the speed */
+    } else if (!keys && !t->dialog && speed_cells) {   /* normal play: the speed */
         dn.over = val.over = up.over = L->c[TC_ZOOM].over;
         strcpy(dn.label, "-"); strcpy(up.label, "+");
         int d = t->speed_digit < 0 ? 0 : t->speed_digit > 9 ? 9 : t->speed_digit;
@@ -337,9 +477,11 @@ static void relabel(Touch *t)
         if (t->labels == TL_PICKBACK) {          /* #152: the sage's name box */
             strncpy(c[TC_SWORD].label, "PICK", lb); strncpy(c[TC_MAGIC].label, "BACK", lb);
             if (c[TC_ITEMS].w > 0) strncpy(c[TC_ITEMS].label, "OK", lb);
-        }
+            if (t->mctl) c[TC_JUMP].label[0] = 0;     /* #154: JUMP does nothing in the name box */
+        } else if (t->mctl && t->town) strncpy(c[TC_JUMP].label, "OK", lb);   /* #154: a town has no jump: A is OK */
         return;
     }
+    for (int i = 0; i < TC_COUNT; i++) c[i].badge = 0;   /* #154: a dialog's buttons are touch words, not pad letters */
     static const struct { int id; const char *s; } d[] = {
         { TC_ESC, "CANCEL" }, { TC_ITEMS, "OK" }, { TC_SWORD, "PICK" }, { TC_MAGIC, "DEL" }, { TC_COMBO, "" }, { TC_JUMP, "" } };
     for (unsigned i = 0; i < sizeof d / sizeof d[0]; i++) {
@@ -354,7 +496,7 @@ static void relabel(Touch *t)
 void touch_resize(Touch *t, int w, int h)
 {
     if (w == t->L.win_w && h == t->L.win_h) return;
-    touch_layout_in(&t->L, w, h, t->size, 0, 0, w, h);
+    touch_layout_style(&t->L, w, h, t->size, 0, 0, w, h, t->style);
     relabel(t);
 }
 
@@ -362,7 +504,7 @@ void touch_set_content(Touch *t, int w, int h, int cx, int cy, int cw, int ch)
 {
     const TouchLayout *L = &t->L;
     if (w == L->win_w && h == L->win_h && cx == L->cx && cy == L->cy && cw == L->cw && ch == L->ch) return;
-    touch_layout_in(&t->L, w, h, t->size, cx, cy, cw, ch);
+    touch_layout_style(&t->L, w, h, t->size, cx, cy, cw, ch, t->style);
     relabel(t);
 }
 
@@ -372,7 +514,7 @@ void touch_set_dialog(Touch *t, int on)
     if (on == t->dialog) return;
     t->dialog = on;
     const TouchLayout *L = &t->L;
-    touch_layout_in(&t->L, L->win_w, L->win_h, t->size, L->cx, L->cy, L->cw, L->ch);   /* restores the labels */
+    touch_layout_style(&t->L, L->win_w, L->win_h, t->size, L->cx, L->cy, L->cw, L->ch, t->style);   /* restores the labels */
     relabel(t);
 }
 
@@ -381,14 +523,39 @@ void touch_set_zoom_lit(Touch *t, int on) { t->zoom_lit = on != 0; }
 static void relayout(Touch *t)                  /* the cells back in place, then regrouped */
 {
     const TouchLayout *L = &t->L;
-    touch_layout_in(&t->L, L->win_w, L->win_h, t->size, L->cx, L->cy, L->cw, L->ch);
+    touch_layout_style(&t->L, L->win_w, L->win_h, t->size, L->cx, L->cy, L->cw, L->ch, t->style);
     relabel(t);
 }
+static void restyle(Touch *t) { t->style = (t->modern || t->mctl) ? TST_MODERN : TST_CLASSIC; }
 void touch_set_modern(Touch *t, int on)
 {
     on = on != 0;
     if (on == t->modern) return;
     t->modern = on;
+    restyle(t);
+    relayout(t);
+}
+void touch_set_controls(Touch *t, int on)
+{
+    on = on != 0;
+    if (on == t->mctl) return;
+    t->mctl = on;
+    restyle(t);
+    t->latch_jump = 0;
+    relayout(t);
+}
+void touch_set_speed_strip(Touch *t, int on)
+{
+    on = on != 0;
+    if (on == t->speed_strip) return;
+    t->speed_strip = on;
+    relayout(t);
+}
+void touch_set_town(Touch *t, int on)
+{
+    on = on != 0;
+    if (on == t->town) return;
+    t->town = on;
     relayout(t);
 }
 void touch_set_keys(Touch *t, int keys)
@@ -414,7 +581,7 @@ void touch_set_speed(Touch *t, int digit)
 
 int touch_visible(const Touch *t) { return t->visible && t->mode != TOUCH_OFF; }
 
-static void forget(Touch *t) { t->latch_btns = t->latch_dirs = t->latch_stick = t->stick_now = 0; t->latch_sword = t->latch_combo = 0; }
+static void forget(Touch *t) { t->latch_btns = t->latch_dirs = t->latch_stick = t->stick_now = 0; t->latch_sword = t->latch_combo = t->latch_jump = 0; }
 static void release_all(Touch *t) { memset(t->f, 0, sizeof t->f); forget(t); }
 void touch_release(Touch *t) { release_all(t); }
 
@@ -432,7 +599,7 @@ void touch_set_size(Touch *t, int size_pct)
 {
     t->size = clampi(size_pct, TOUCH_SIZE_MIN, TOUCH_SIZE_MAX);
     const TouchLayout *L = &t->L;
-    touch_layout_in(&t->L, L->win_w, L->win_h, t->size, L->cx, L->cy, L->cw, L->ch);
+    touch_layout_style(&t->L, L->win_w, L->win_h, t->size, L->cx, L->cy, L->cw, L->ch, t->style);
     relabel(t);
 }
 void touch_set_opacity(Touch *t, int opacity_pct) { t->opacity = clampi(opacity_pct, TOUCH_OPACITY_MIN, TOUCH_OPACITY_MAX); }
@@ -474,7 +641,7 @@ void touch_finger_down(Touch *t, long long id, int x, int y)
     case TC_STICK: stick_note(t, f); break;
     case TC_SWORD: t->latch_btns |= 1; t->latch_sword = 1; break;
     case TC_MAGIC: t->latch_btns |= 2; break;
-    case TC_JUMP:  t->latch_dirs |= DIR_UP; break;
+    case TC_JUMP:  if (t->mctl) t->latch_jump = 1; else t->latch_dirs |= DIR_UP; break;   /* #154: its own input */
     case TC_COMBO: t->latch_dirs |= DIR_UP | DIR_DOWN; t->latch_combo = 1; break;
     default: break;
     }
@@ -482,7 +649,7 @@ void touch_finger_down(Touch *t, long long id, int x, int y)
     case TC_ESC:   push(t, TEV_ESC, 0); break;
     case TC_GEAR:  push(t, TEV_MENU, 0); break;
     case TC_MAP:   push(t, TEV_MAP, 0); break;
-    case TC_SPEED: push(t, t->modern ? TEV_ZOOM : TEV_SPEED, 0); break;   /* Modern UI: the ZOOM pill */
+    case TC_SPEED: push(t, (t->modern || t->style == TST_MODERN) ? TEV_ZOOM : TEV_SPEED, 0); break;   /* Modern UI / the modern look: the ZOOM pill */
     case TC_SPDDN: push(t, TEV_SPEED_DN, 0); break;
     case TC_SPDUP: push(t, TEV_SPEED_UP, 0); break;
     case TC_SPDVAL: break;                                                 /* the number: a readout */
@@ -541,9 +708,11 @@ uint8_t touch_dirs(const Touch *t)
     const TouchFinger *s = stick_finger(t);
     if (s) d |= (uint8_t)touch_stick_dirs(s->x - t->L.stick_cx, s->y - t->L.stick_cy, t->L.stick_r);
     if (touch_ctl_down(t, TC_COMBO)) d |= DIR_UP | DIR_DOWN;
-    if (touch_ctl_down(t, TC_JUMP)) d |= DIR_UP;
+    if (touch_ctl_down(t, TC_JUMP) && !t->mctl) d |= DIR_UP;   /* #154: under Modern controls JUMP is not Up */
     return d;
 }
+
+int touch_jump_held(const Touch *t) { return touch_visible(t) && t->mctl && touch_ctl_down(t, TC_JUMP); }
 
 int touch_combo_held(const Touch *t) { return touch_visible(t) && touch_ctl_down(t, TC_COMBO); }
 
@@ -567,6 +736,7 @@ void touch_take(Touch *t, TouchSample *s)
             s->buttons = (uint8_t)(touch_buttons(t) | t->latch_btns);
             s->sword   = touch_sword_held(t) || t->latch_sword;
             s->combo   = touch_combo_held(t) || t->latch_combo;
+            s->jump    = touch_jump_held(t) || (t->mctl && t->latch_jump);
         }
     }
     uint8_t now = t->stick_now;
@@ -595,7 +765,7 @@ void touch_knob(const Touch *t, int *x, int *y)
     *x = kx; *y = ky;
 }
 
-void touch_invalidate(Touch *t) { t->cache_sig[15] = -1; }   /* signature()'s last slot is always 0 */
+void touch_invalidate(Touch *t) { t->cache_sig[19] = -1; }   /* signature()'s last slot is always 0 */
 
 int touch_next_event(Touch *t, TouchEvent *e)
 {
@@ -719,7 +889,7 @@ static void ctl_colours(const Touch *t, int id, Rgb *fill, Rgb *ink)
     case TC_ZOOM:  if (t->zoom_lit) { *fill = GREEN; *ink = GREEN_INK; } else { *fill = GREEN_BG; *ink = GREEN; } break;
     case TC_MAP:   *ink = TEAL; break;
     case TC_SPEED:
-        if (t->modern) { if (t->zoom_lit) { *fill = GREEN; *ink = GREEN_INK; } else { *fill = GREEN_BG; *ink = GREEN; } }   /* ZOOM, as Z was */
+        if (t->modern || t->style == TST_MODERN) { if (t->zoom_lit) { *fill = GREEN; *ink = GREEN_INK; } else { *fill = GREEN_BG; *ink = GREEN; } }   /* ZOOM, as Z was */
         else *ink = GOLD;
         break;
     case TC_TURBO: case TC_SPDDN: case TC_SPDUP: *ink = GOLD; break;
@@ -787,20 +957,30 @@ static void draw_controls(Touch *t, SDL_Renderer *ren, int ox, int oy)
             text(ren, c->sub, cx, cy + c->h * 22 / 100, lw, c->h * 20 / 100);
             break;
         }
-        default: text(ren, c->label, cx, cy, lw, lh); break;
+        default:
+            if (c->badge && c->shape == TSH_CIRCLE) {   /* #154: the word, and the pad's letter in a small ring under it */
+                text(ren, c->label, cx, cy - c->h * 6 / 100, c->w * 86 / 100, lh);   /* ATTACK as big as MAGIC */
+                int br = c->h * 11 / 100, by = cy + c->h * 25 / 100;
+                char bl[2] = { c->badge, 0 };
+                col(ren, ink); disc(ren, cx, by, br);
+                col(ren, fill); disc(ren, cx, by, br - (bw > 1 ? bw : 1));
+                col(ren, ink); text(ren, bl, cx, by, br * 13 / 10, br * 13 / 10);
+            } else text(ren, c->label, cx, cy, lw, lh);
+            break;
         }
     }
 }
 
 /* what the controls show: when it is unchanged the cached texture is reused */
-static void signature(const Touch *t, int sig[16])
+static void signature(const Touch *t, int sig[20])
 {
     const TouchLayout *L = &t->L;
     int mask = 0, kx, ky;
     for (int i = 0; i < TC_COUNT && i < 31; i++) if (touch_ctl_down(t, i)) mask |= 1 << i;
     touch_knob(t, &kx, &ky);
-    int v[16] = { L->win_w, L->win_h, L->cx, L->cy, L->cw, L->ch, t->size, t->dialog, t->zoom_lit, mask, kx, ky,
-                  L->overlay, L->panel, 10000 * t->labels + 1000 + 100 * t->modern + 10 * t->keys + t->speed_digit, 0 };   /* [15] stays 0: touch_invalidate */
+    int v[20] = { L->win_w, L->win_h, L->cx, L->cy, L->cw, L->ch, t->size, t->dialog, t->zoom_lit, mask, kx, ky,
+                  L->overlay, L->panel, 10000 * t->labels + 1000 + 100 * t->modern + 10 * t->keys + t->speed_digit,
+                  t->mctl, t->style, t->speed_strip, t->town, 0 };   /* [19] stays 0: touch_invalidate */
     memcpy(sig, v, sizeof v);
 }
 
@@ -815,7 +995,7 @@ void touch_draw(Touch *t, SDL_Renderer *ren)
      * else they share the screen with the picture, at the opacity setting */
     int alpha = L->panel ? 255 : 255 * t->opacity / 100;
     SDL_Texture *tex = (SDL_Texture *)t->cache;
-    int sig[16];
+    int sig[20];
     signature(t, sig);
     if (tex && memcmp(sig, t->cache_sig, sizeof sig)) {
         int tw = 0, th = 0;

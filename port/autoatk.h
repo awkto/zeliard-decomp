@@ -46,4 +46,13 @@ void autoatk_step(AutoAtk *s, int combo, int autofire, uint8_t *dirs, uint8_t *b
 /* Forget the phase (pause, a dialog, a scene change). */
 void autoatk_reset(AutoAtk *s);
 
+/* #154 Modern controls: where one step's JUMP (the touch JUMP button, pad A, key D under Modern
+ * controls; the touch JUMP button alone otherwise) goes.  Returns the engine's Game.jump.
+ *   classic (`modern` 0): the JUMP button is the original's Up, as it always was: *dirs |= UP.
+ *   modern, cavern:       Game.jump (the engine's modern_jump path); dirs untouched.
+ *   modern, town:         a town has no jump: JUMP is OK (talk, pick: the sword bit, Xbox A),
+ *                         except in the sage's name box (`text_entry`), where A is already Enter.
+ * The SWIPE button is the combo (autoatk_step's `combo`), the same in every mode. */
+int ctl_jump(int modern, int town, int text_entry, int jump, uint8_t *dirs, uint8_t *btns);
+
 #endif

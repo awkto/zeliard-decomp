@@ -557,11 +557,55 @@ static int gravity(Game *g)
     return 0;
 }
 
+/* #154 Modern controls: a lone UP without JUMP.  jump_up's own order (door_check, elevator_up,
+ * ladder_mount) minus its last step, rise: the door, the locked door's message and the side step
+ * towards a door, the elevator, mounting a ladder under the hero and the step towards one beside him.
+ * Returns 1 when one of them took the UP; otherwise nothing happened and the UP is dropped. */
+static int up_without_jump(Game *g)
+{
+    g->regen_tick = 0;
+    if (door_check(g)) return 1;
+    if (elevator_up(g)) return 1;
+    int tl = game_hero_cell(g);
+    if (is_ladder(g->ring[wrap_down(g, tl + 1)]) ||
+        (is_ladder(g->ring[tl]) && (g->hero_flags & FACE_LEFT)) ||
+        (is_ladder(g->ring[wrap_down(g, tl + 2)]) && !(g->hero_flags & FACE_LEFT))) {
+        ladder_mount(g);
+        return 1;
+    }
+    return 0;
+}
+
+/* #154: the input as the original's dispatch below should see it under Modern controls.  JUMP is
+ * the original's UP for jumping; the stick's UP keeps every other meaning: with DOWN (the combo, an
+ * upward slash with no jump), on a ladder (climbing; jump_up's rise is a no-op there), and alone at
+ * a door, an elevator or a ladder (up_without_jump).  A lone or diagonal UP anywhere else is dropped,
+ * so it neither jumps nor cuts a jump short.  Returns -1 when the input was used up here. */
+static int modern_dirs(Game *g, uint8_t dirs)
+{
+    uint8_t up = dirs & DIR_UP;
+    if (!up && !g->jump) return dirs;
+    if (g->jump) {                                    /* JUMP: a jump, never a door */
+        uint8_t d = (uint8_t)((dirs & ~DIR_UP) | DIR_UP);
+        if (d == DIR_UP) { g->regen_tick = 0; rise(g); return -1; }
+        return d;                                     /* with Left / Right: the jump-walks; with Down: the combo */
+    }
+    if (dirs & DIR_DOWN) return dirs;                 /* UP+DOWN: the combo, as the original */
+    if (g->on_ladder) return dirs;                    /* climbing: exactly the original's */
+    if (dirs == DIR_UP && up_without_jump(g)) return -1;
+    return (uint8_t)(dirs & ~DIR_UP);
+}
+
 /* 6343 */
 static void hero_input(Game *g)
 {
     g->walk_dir = 0;
     uint8_t dirs = g->dirs;
+    if (g->modern_jump) {                             /* #154; off: the original's path, untouched */
+        int d = modern_dirs(g, dirs);
+        if (d < 0) return;
+        dirs = (uint8_t)d;
+    }
     if (dirs == (DIR_UP | DIR_LEFT))  { jump_left(g);  return; }
     if (dirs == (DIR_UP | DIR_RIGHT)) { jump_right(g); return; }
     if (dirs == DIR_UP)               { jump_up(g);    return; }

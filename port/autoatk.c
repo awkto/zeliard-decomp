@@ -14,3 +14,12 @@ void autoatk_step(AutoAtk *s, int combo, int autofire, uint8_t *dirs, uint8_t *b
     if (*dirs & DIR_DOWN) { *btns |= 1; return; }           /* Down+S: held piercing thrust */
     if (high) *btns |= 1;
 }
+
+int ctl_jump(int modern, int town, int text_entry, int jump, uint8_t *dirs, uint8_t *btns)
+{
+    if (!jump) return 0;
+    if (!modern) { *dirs |= DIR_UP; return 0; }
+    if (!town) return 1;
+    if (!text_entry) *btns |= 1;
+    return 0;
+}

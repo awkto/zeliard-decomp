@@ -236,6 +236,45 @@ static void t_ladder(void)
     step(0); CHECK(G.on_ladder == 0xFF, "idle hero over a ladder cell grabs it while falling: ladder %02x row %d", G.on_ladder, hrow());
 }
 
+/* #154 Modern controls (G.modern_jump): JUMP is its own input and the stick's lone UP no longer jumps.
+ * The engine side; with the switch off every other test here is the original's path. */
+static void mstep(uint8_t dirs, int jump) { G.dirs = dirs; G.jump = (uint8_t)jump; game_step(&G); }
+static void t_modern_jump(void)
+{
+    /* open ground: UP does nothing jump-like, JUMP jumps exactly as the original's UP */
+    flat_map(); start(30, 10, 0); G.modern_jump = 1;
+    for (int i = 0; i < 4; i++) { mstep(DIR_UP, 0); CHECK(hrow() == 10 && G.vstate == V_GROUND && G.rise_rows == 0, "modern: UP in the open does not jump (step %d): row %d v=%02x", i, hrow(), G.vstate); }
+    mstep(DIR_UP | DIR_RIGHT, 0); CHECK(hrow() == 10 && hcol() == 31 && G.vstate == V_GROUND, "modern: UP+Right walks, no jump-walk: (%d,%d) v=%02x", hcol(), hrow(), G.vstate);
+    flat_map(); start(30, 10, 0); G.modern_jump = 1;
+    static const int want[] = {9, 8, 8, 9, 10, 10};
+    for (int i = 0; i < 6; i++) { mstep(0, 1); CHECK(hrow() == want[i], "modern: JUMP held rises and falls as UP did (frame %d): row %d want %d", i + 1, hrow(), want[i]); }
+    CHECK(G.crouching == 0xFF, "modern: the same landing crouch");
+    flat_map(); start(30, 10, 0); G.modern_jump = 1;
+    mstep(0, 1); CHECK(hrow() == 9 && G.vstate == V_RISE, "modern: a JUMP tap rises 1");
+    mstep(DIR_UP, 0); CHECK(hrow() == 9 && G.vstate == V_FALL, "modern: the stick's UP does not carry the jump on: row %d v=%02x", hrow(), G.vstate);
+    flat_map(); start(30, 10, 0); G.modern_jump = 1;
+    mstep(DIR_RIGHT, 1); CHECK(hrow() == 9 && hcol() == 31 && G.diag_jump == 0xFF, "modern: JUMP + Right is the jump-walk: (%d,%d)", hcol(), hrow());
+    /* UP+DOWN (the combo, SWIPE) keeps the original's meaning: no jump, no crouch */
+    flat_map(); start(30, 10, 0); G.modern_jump = 1;
+    mstep(DIR_UP | DIR_DOWN, 0); CHECK(hrow() == 10 && G.vstate == V_GROUND && !G.crouching, "modern: UP+DOWN neither jumps nor crouches: row %d crouch %02x", hrow(), G.crouching);
+    /* a ladder: the stick's UP mounts and climbs exactly as before; JUMP does not climb */
+    flat_map();
+    for (int r = 4; r <= 12; r++) set(31, r, 1);
+    start(30, 10, 0); G.modern_jump = 1;
+    mstep(0, 1); CHECK(G.on_ladder == 0 && hrow() == 9 && G.vstate == V_RISE, "modern: JUMP at a ladder jumps, does not mount: row %d ladder %02x", hrow(), G.on_ladder);
+    start(30, 10, 0); G.modern_jump = 1;
+    mstep(DIR_UP, 0); CHECK(hrow() == 9 && G.on_ladder == 0xFF, "modern: UP mounts the ladder: row %d ladder %02x", hrow(), G.on_ladder);
+    mstep(DIR_UP, 0); CHECK(hrow() == 7, "modern: UP climbs: row %d", hrow());
+    mstep(DIR_DOWN, 0); CHECK(hrow() > 7, "modern: DOWN climbs down: row %d", hrow());
+    /* ...the same climb with the switch off, for comparison */
+    start(30, 10, 0);
+    mstep(DIR_UP, 1); CHECK(hrow() == 9 && G.on_ladder == 0xFF, "classic: the jump field is ignored, UP mounts: row %d", hrow());
+    /* switch off: JUMP alone does nothing, UP jumps (the original) */
+    flat_map(); start(30, 10, 0);
+    mstep(0, 1); CHECK(hrow() == 10 && G.vstate == V_GROUND, "classic: the jump field alone does nothing: row %d", hrow());
+    mstep(DIR_UP, 0); CHECK(hrow() == 9 && G.vstate == V_RISE, "classic: UP jumps: row %d", hrow());
+}
+
 static void t_conveyor(void)
 {
     flat_map();
@@ -323,6 +362,33 @@ static void t_mp10(const char *dir)
     CHECK(hcol() >= 230 || hrow() != 7 || G.vstate != V_GROUND || hcol() < 3, "wrapped/moved: col %d row %d", hcol(), hrow());
 }
 
+
+/* #154 on the real MP10: UP at a door enters it and does not jump, JUMP there jumps; UP on the elevator rides it */
+static void t_modern_mp10(const char *dir)
+{
+    static Map m; static Tileset t;
+    if (map_load_system(&m, dir, 0)) { fprintf(stderr, "  (MP10 not available: skipping)\n"); return; }
+    if (gfx_load_tileset(&t, dir, m.tileset)) return;
+    game_init(&G, &m, &t); G.present = present;
+    game_place(&G, 61, 7, 0); G.nobj = 0; game_first_frame(&G);
+    G.modern_jump = 1;
+    taken = NULL; G.on_door = door_cb;
+    mstep(DIR_UP, 0);
+    CHECK(taken && taken->dest_row == 0xFF && taken->dest_col == 205, "modern: UP in the MURALLA door enters it: %s", taken ? "yes" : "no");
+    CHECK(hrow() == 7, "modern: ...without a jump: row %d", hrow());
+    game_init(&G, &m, &t); G.present = present;
+    game_place(&G, 61, 7, 0); G.nobj = 0; game_first_frame(&G);
+    G.modern_jump = 1; taken = NULL; G.on_door = door_cb;
+    mstep(0, 1);
+    CHECK(!taken && hrow() == 6 && G.vstate == V_RISE, "modern: JUMP in the door jumps and does not enter: %s row %d", taken ? "entered" : "no door", hrow());
+    G.on_door = NULL;
+    game_init(&G, &m, &t); G.present = present;
+    game_place(&G, 48, 21, 0); G.nobj = 0; game_first_frame(&G);
+    G.modern_jump = 1;
+    int r0 = hrow();
+    mstep(DIR_UP, 0); mstep(DIR_UP, 0);
+    CHECK(hrow() == r0 - 2 && G.vstate == V_GROUND && G.fix[0].row == 22, "modern: UP rides the elevator: row %d -> %d, platform %d", r0, hrow(), G.fix[0].row);
+}
 
 /* ============================================ elevators / moving platforms */
 /* docs/FIGHT.md §5 "Elevators" (7FDC/8074/818E) and the fixture-C patrol
@@ -859,7 +925,7 @@ int main(int argc, char **argv)
     struct { const char *name; void (*fn)(void); } tests[] = {
         {"idle", t_idle}, {"walk", t_walk}, {"walls", t_wall}, {"jump", t_jump}, {"ceiling", t_ceiling},
         {"diagonal jump", t_diagonal_jump}, {"gaps", t_gap}, {"edge fall", t_edge_fall}, {"ladder", t_ladder},
-        {"conveyor", t_conveyor}, {"hazard", t_hazard}, {"currents", t_current},
+        {"conveyor", t_conveyor}, {"hazard", t_hazard}, {"currents", t_current}, {"modern jump", t_modern_jump},
     };
     for (size_t i = 0; i < sizeof tests / sizeof tests[0]; i++) {
         int before = fails;
@@ -869,7 +935,7 @@ int main(int argc, char **argv)
     struct { const char *name; void (*fn)(const char *); } mtests[] = {
         {"mp10", t_mp10}, {"fixtures", t_fixtures}, {"keys", t_keys},
         {"patches", t_patches}, {"walk-in", t_walk_in}, {"scroll ring", t_scroll_ring},
-        {"wide rule", t_wide_rule}, {"wide walk 0", t_wide_walk0}, {"wide walk 4", t_wide_walk4}, {"wide walk max", t_wide_walkmax}, {"wide edges", t_wide_edges}, {"wide anim", t_wide_anim},
+        {"wide rule", t_wide_rule}, {"wide walk 0", t_wide_walk0}, {"wide walk 4", t_wide_walk4}, {"wide walk max", t_wide_walkmax}, {"wide edges", t_wide_edges}, {"wide anim", t_wide_anim}, {"modern mp10", t_modern_mp10},
     };
     for (size_t i = 0; i < sizeof mtests / sizeof mtests[0]; i++) {
         int before = fails;

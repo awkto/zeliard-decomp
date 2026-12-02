@@ -288,15 +288,40 @@ static void t_autoatk(void)
 }
 
 
+/* #154: where JUMP goes (ctl_jump) */
+static void t_ctl_jump(void)
+{
+    printf("modern controls ");
+    uint8_t d, b; int j;
+    d = DIR_LEFT; b = 0; j = ctl_jump(0, 0, 0, 1, &d, &b);
+    ck(j == 0 && d == (DIR_LEFT | DIR_UP) && b == 0, "classic: the JUMP button is the original's Up");
+    d = 0; b = 0; j = ctl_jump(0, 1, 0, 1, &d, &b);
+    ck(j == 0 && d == DIR_UP && b == 0, "classic, town: Up too (a door)");
+    d = DIR_RIGHT; b = 2; j = ctl_jump(1, 0, 0, 1, &d, &b);
+    ck(j == 1 && d == DIR_RIGHT && b == 2, "modern, cavern: the engine's jump input, the directions untouched");
+    d = DIR_UP; b = 0; j = ctl_jump(1, 0, 0, 0, &d, &b);
+    ck(j == 0 && d == DIR_UP && b == 0, "modern: the stick's Up still goes to the engine as Up (doors, ladders)");
+    d = 0; b = 0; j = ctl_jump(1, 1, 0, 1, &d, &b);
+    ck(j == 0 && d == 0 && b == 1, "modern, town: JUMP is OK (the sword bit), never a door");
+    d = 0; b = 0; j = ctl_jump(1, 1, 1, 1, &d, &b);
+    ck(j == 0 && d == 0 && b == 0, "modern, the sage's name box: nothing (A is Enter there)");
+    d = 0; b = 0; j = ctl_jump(1, 0, 0, 0, &d, &b);
+    ck(j == 0 && d == 0 && b == 0, "no JUMP: nothing");
+    /* the SWIPE button is the combo pulse: Up+Down held, the sword pulsing (autoatk) */
+    AutoAtk s; autoatk_reset(&s);
+    d = 0; b = 0; autoatk_step(&s, 1, 0, &d, &b);
+    ck(d == (DIR_UP | DIR_DOWN) && b == 1, "SWIPE: Up+Down and a sword press on its first frame");
+}
+
 /* ------------------------------------------------------- the in-game menu (#139) */
 /* A fake front end: a few settings as plain ints, an action log. */
-static struct { int filter, zoom, wide, split, feather, fast, modern, music, speed, tsize, haptics, quit, saved, load_slot, map_ok, acts; char last[32]; } fh;
+static struct { int filter, zoom, wide, split, feather, fast, modern, mctl, strip, restored, music, speed, tsize, haptics, quit, saved, load_slot, map_ok, acts; char last[32]; } fh;
 static int fh_get(void *c, int id, int arg)
 {
     (void)c; (void)arg;
     switch (id) {
     case MI_FILTER: return fh.filter; case MI_ZOOM: return fh.zoom; case MI_WIDE: return fh.wide; case MI_SPLIT: return fh.split; case MI_FIX_FEATHER: return fh.feather; case MI_FAST_TALK: return fh.fast;
-    case MI_MODERN_UI: return fh.modern;
+    case MI_MODERN_UI: return fh.modern; case MI_MODERN_CTL: return fh.mctl; case MI_SPEED_STRIP: return fh.strip;
     case MI_MUSIC: return fh.music; case MI_SPEED: return fh.speed; case MI_TOUCH_SIZE: return fh.tsize; case MI_TOUCH_HAPTICS: return fh.haptics;
     default: return 0;
     }
@@ -306,7 +331,7 @@ static void fh_set(void *c, int id, int arg, int v)
     (void)c; (void)arg;
     switch (id) {
     case MI_FILTER: fh.filter = v; break; case MI_ZOOM: fh.zoom = v; break; case MI_WIDE: fh.wide = v; break; case MI_SPLIT: fh.split = v; break; case MI_FIX_FEATHER: fh.feather = v; break; case MI_FAST_TALK: fh.fast = v; break;
-    case MI_MODERN_UI: fh.modern = v; break;
+    case MI_MODERN_UI: fh.modern = v; break; case MI_MODERN_CTL: fh.mctl = v; break; case MI_SPEED_STRIP: fh.strip = v; break;
     case MI_MUSIC: fh.music = v; break; case MI_SPEED: fh.speed = v; break; case MI_TOUCH_SIZE: fh.tsize = v; break; case MI_TOUCH_HAPTICS: fh.haptics = v; break;
     default: break;
     }
@@ -317,6 +342,7 @@ static int fh_act(void *c, int id, int arg)
     if (id == MI_QUIT) { fh.quit = 1; return 1; }
     if (id == MI_SAVE_SLOT) { fh.saved = arg; return 1; }
     if (id == MI_LOAD_SLOT) { fh.load_slot = arg; return 1; }
+    if (id == MI_RESTORE) { fh.restored = 1; return 1; }
     return 0;
 }
 static int fh_count(void *c, int id) { (void)c; return id == MI_ZOOM ? (fh.wide ? 4 : 2) : id == MI_FILTER ? 7 : 0; }
@@ -417,6 +443,13 @@ static void t_menu(void)
     ck(mu == row_of(&m, "Speed") + 1 && m.row[mu].it->kind == MK_TOGGLE, "Game has a Modern UI toggle after Speed");
     menu_activate(&m, &FH, mu);
     ck(fh.modern == 1, "...that sets it through the host");
+    /* #154: the Modern controls toggle, right after Modern UI, separate from it */
+    int mc = row_of(&m, "Modern controls");
+    ck(mc == mu + 1 && m.row[mc].it->kind == MK_TOGGLE && m.row[mc].v == 0, "Game has a Modern controls toggle after Modern UI, off");
+    menu_activate(&m, &FH, mc);
+    ck(fh.mctl == 1 && fh.modern == 1 && m.row[mc].v == 1, "...that sets it through the host and leaves Modern UI alone");
+    menu_activate(&m, &FH, mc);
+    ck(fh.mctl == 0 && fh.modern == 1, "...and clears it again");
     menu_nav(&m, &FH, MN_BACK);
     /* #150: the Fixes page (#144), after Game: the Kioku Feather toggle, off, through the host */
     ck(row_of(&m, "Fixes") == row_of(&m, "Game") + 1, "the main page has Fixes right after Game");
@@ -459,6 +492,14 @@ static void t_menu(void)
     ck(!strcmp(m.row[3].value, "29 Nov 10:00") && !strcmp(m.row[1].value, "empty"), "the slots show their time or empty");
     ck(menu_activate(&m, &FH, 1) == MR_NONE && fh.load_slot == 0, "an empty slot does nothing");
     ck(menu_activate(&m, &FH, 3) == MR_CLOSE && fh.load_slot == 3 && !m.open, "a used slot loads and resumes");
+    /* #154: the original's F7 Restore Game, from the main page: the host's action, and the menu closes */
+    menu_open(&m, &FH);
+    {
+        int rg = row_of(&m, "Restore game");
+        ck(rg == row_of(&m, "Load state") + 1 && m.row[rg].enabled, "the main page has Restore game after Load state (desktop)");
+        ck(row_of(&m, "Quick save") < 0 && row_of(&m, "Quick load") < 0, "no quick save / load rows on the desktop's main page (Ctrl+. / Ctrl+\\)");
+        ck(menu_activate(&m, &FH, rg) == MR_CLOSE && fh.restored == 1 && !m.open, "Restore game asks the host and closes the menu");
+    }
     /* Quit: a confirm page whose first row keeps playing */
     menu_open(&m, &FH);
     goto_row(&m, "Quit"); menu_nav(&m, &FH, MN_OK);
@@ -472,8 +513,9 @@ static void t_menu(void)
     menu_open(&mm, &FH);
     goto_row(&mm, "Controls"); menu_nav(&mm, &FH, MN_OK);
     ck(row_of(&mm, "Touch controls") == 0 && row_of(&mm, "Size") == 1 && row_of(&mm, "Opacity") == 2 &&
-       row_of(&mm, "Vibrate on press") == 3 && mm.nrows == 5,
-       "mobile Controls: mode, size, opacity, vibrate, Back");
+       row_of(&mm, "Vibrate on press") == 3 && row_of(&mm, "Speed buttons") == 4 && mm.nrows == 6,
+       "mobile Controls: mode, size, opacity, vibrate, speed buttons (#154), Back");
+    ck(mm.row[4].v == 0 && menu_activate(&mm, &FH, 4) == MR_CHANGED && fh.strip == 1, "Speed buttons: off, a toggle through the host");
     ck(menu_set_value(&mm, &FH, 1, 133) == MR_CHANGED && fh.tsize == 130, "a size drag snaps to the step of 10");
     menu_nav(&mm, &FH, MN_BACK); goto_row(&mm, "Display"); menu_nav(&mm, &FH, MN_OK);
     ck(row_of(&mm, "Fullscreen") < 0, "no Fullscreen row on a phone");
@@ -481,6 +523,14 @@ static void t_menu(void)
     ck(row_of(&mm, "Split step") >= 0, "the Split step row on a phone too (the gear menu, #143)");
     mm.show |= MENU_SHOW_MODERN; menu_nav(&mm, &FH, MN_BACK);
     ck(row_of(&mm, "Speed") == 1, "Modern UI on a phone: Speed on the main page too");
+    /* #154: the touch SAVE / LOAD pills' replacement: quick save and load on the phone's main page */
+    {
+        int qs = row_of(&mm, "Quick save"), ql = row_of(&mm, "Quick load");
+        ck(qs == row_of(&mm, "Load state") + 1 && ql == qs + 1 && row_of(&mm, "Restore game") == ql + 1, "phone main page: Quick save, Quick load, Restore game after Load state");
+        fh.saved = 0;
+        ck(menu_activate(&mm, &FH, qs) == MR_CLOSE && fh.saved == -1, "Quick save saves to the quick slot and resumes");
+        menu_open(&mm, &FH); mm.show |= MENU_SHOW_MODERN; menu_refresh(&mm, &FH);
+    }
     mm.show &= ~MENU_SHOW_MODERN; menu_refresh(&mm, &FH); goto_row(&mm, "Display"); menu_nav(&mm, &FH, MN_OK);
     menu_nav(&mm, &FH, MN_BACK); goto_row(&mm, "Controls"); menu_nav(&mm, &FH, MN_OK);
     menu_activate(&mm, &FH, row_of(&mm, "Vibrate on press"));
@@ -569,6 +619,15 @@ static void t_menu(void)
     config_render(&c, buf, sizeof buf);
     ck(strstr(buf, "speed=4\n") && strstr(buf, "modern_ui=1\n"), "both are written back");
     { Config z; config_init(&z); config_parse(&z, "speed=10\nmodern_ui=0\n"); ck(z.speed == 10 && z.modern_ui == 0, "...and read again"); }
+    /* #154: modern_controls and touch.speed_strip, booleans, unset and unwritten until set */
+    ck(c.modern_controls == -1 && c.touch_speed_strip == -1 && !strstr(buf, "modern_controls") && !strstr(buf, "speed_strip"),
+       "modern_controls and touch.speed_strip start unset and are not written");
+    ck(config_set(&c, "modern_controls", "on") == 1 && c.modern_controls == 1 && config_set(&c, "modern_controls", "2") == 0 && c.modern_controls == 1,
+       "modern_controls is a boolean");
+    ck(config_set(&c, "touch.speed_strip", "1") == 1 && c.touch_speed_strip == 1 && config_set(&c, "touch.speed_strip", "x") == 0, "touch.speed_strip is a boolean");
+    config_render(&c, buf, sizeof buf);
+    ck(strstr(buf, "modern_controls=1\n") && strstr(buf, "touch.speed_strip=1\n"), "both are written back");
+    { Config z; config_init(&z); config_parse(&z, "modern_controls=0\ntouch.speed_strip=off\n"); ck(z.modern_controls == 0 && z.touch_speed_strip == 0, "...and read again"); }
 }
 
 int main(void)
@@ -582,6 +641,7 @@ int main(void)
     t_paths();     printf("ok\n");
     t_binds();     printf("ok\n");
     t_autoatk();   printf("ok\n");
+    t_ctl_jump();  printf("ok\n");
     t_menu();      printf("ok\n");
     printf("%d checks, %d failures\n", checks, failures);
     return failures != 0;

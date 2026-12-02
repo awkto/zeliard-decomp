@@ -22,9 +22,9 @@ void config_init(Config *c)
     c->fix_feather = -1;
     c->fast_talk = -1;
     c->legend_hide = -1;
-    c->speed = c->modern_ui = -1;
+    c->speed = c->modern_ui = c->modern_controls = -1;
     c->speaker = c->volume = -1;
-    c->touch_size = c->touch_opacity = c->touch_haptics = -1;
+    c->touch_size = c->touch_opacity = c->touch_haptics = c->touch_speed_strip = -1;
     c->sync = -1;
 }
 
@@ -89,6 +89,7 @@ int config_set(Config *c, const char *key, const char *val)
     if (!strcmp(key, "fast_talk"))      { int v; if (!parse_bool(val, &v)) return 0; c->fast_talk = v; return 1; }
     if (!strcmp(key, "legend_hide"))    { int v; if (!parse_bool(val, &v)) return 0; c->legend_hide = v; return 1; }   /* #149 */
     if (!strcmp(key, "modern_ui"))      { int v; if (!parse_bool(val, &v)) return 0; c->modern_ui = v; return 1; }
+    if (!strcmp(key, "modern_controls")) { int v; if (!parse_bool(val, &v)) return 0; c->modern_controls = v; return 1; }   /* #154 */
     if (!strcmp(key, "speed"))          { int v; if (!parse_int(val, &v) || v < 1 || v > 10) return 0; c->speed = v; return 1; }   /* FF33, as --speed (#145) */
     if (!strcmp(key, "video"))          { copy_str(c->video, sizeof c->video, val); return 1; }
     if (!strcmp(key, "filter"))         { copy_str(c->filter, sizeof c->filter, val); return 1; }
@@ -102,6 +103,7 @@ int config_set(Config *c, const char *key, const char *val)
     if (!strcmp(key, "touch.size"))     { int v; if (!parse_int(val, &v)) return 0; c->touch_size = v; return 1; }
     if (!strcmp(key, "touch.opacity"))  { int v; if (!parse_int(val, &v)) return 0; c->touch_opacity = v; return 1; }
     if (!strcmp(key, "touch.haptics"))  { int v; if (!parse_bool(val, &v)) return 0; c->touch_haptics = v; return 1; }
+    if (!strcmp(key, "touch.speed_strip")) { int v; if (!parse_bool(val, &v)) return 0; c->touch_speed_strip = v; return 1; }   /* #154 */
     if (!strcmp(key, "orientation"))    { if (strcmp(val, "portrait") && strcmp(val, "landscape")) return 0; copy_str(c->orientation, sizeof c->orientation, val); return 1; }
     if (!strcmp(key, "sync"))           { int v; if (!parse_bool(val, &v)) return 0; c->sync = v; return 1; }
     if (!strcmp(key, "sync_base"))      { copy_str(c->sync_base, sizeof c->sync_base, val); return 1; }
@@ -154,6 +156,7 @@ void config_render(const Config *c, char *out, size_t n)
     if (c->fix_feather >= 0) EMIT("fix_feather=%d\n", c->fix_feather);
     if (c->fast_talk >= 0) EMIT("fast_talk=%d\n", c->fast_talk);
     if (c->modern_ui >= 0) EMIT("modern_ui=%d\n", c->modern_ui);
+    if (c->modern_controls >= 0) EMIT("modern_controls=%d\n", c->modern_controls);
     if (c->legend_hide >= 0) EMIT("legend_hide=%d\n", c->legend_hide);
     if (c->speed >= 1)  EMIT("speed=%d\n", c->speed);
     if (c->video[0])    EMIT("video=%s\n", c->video);
@@ -168,6 +171,7 @@ void config_render(const Config *c, char *out, size_t n)
     if (c->touch_size >= 0)    EMIT("touch.size=%d\n", c->touch_size);
     if (c->touch_opacity >= 0) EMIT("touch.opacity=%d\n", c->touch_opacity);
     if (c->touch_haptics >= 0) EMIT("touch.haptics=%d\n", c->touch_haptics);
+    if (c->touch_speed_strip >= 0) EMIT("touch.speed_strip=%d\n", c->touch_speed_strip);
     if (c->orientation[0])     EMIT("orientation=%s\n", c->orientation);
     if (c->sync >= 0)   EMIT("sync=%d\n", c->sync);
     if (c->sync_base[0])  EMIT("sync_base=%s\n", c->sync_base);

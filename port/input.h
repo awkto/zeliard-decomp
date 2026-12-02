@@ -35,6 +35,7 @@ enum {
     ACT_SMOOTH,                                  /* T: cycle the smooth scrolling modes off / camera / full / soft (smooth.h, #127, #138) */
     ACT_WIDE,                                    /* W: the wide (16:10) cavern view on/off (#126) */
     ACT_LEGEND,                                  /* L: the legend / compendium (#149) */
+    ACT_JUMP,                                    /* D / pad A: JUMP under Modern controls (#154); unused otherwise */
     ACT_SAVE1,                                   /* Ctrl+1 .. Ctrl+9 */
     ACT_LOAD1 = ACT_SAVE1 + 9,                   /* Alt+1 .. Alt+9 */
     ACT_COUNT = ACT_LOAD1 + 9
@@ -57,12 +58,20 @@ typedef struct Input {
     KeyBind cav[ACT_COUNT];                      /* cavern defaults/overrides */
     KeyBind town[ACT_COUNT];                     /* town defaults/overrides */
     PadBind pad[ACT_COUNT];
+    uint8_t pad_user[ACT_COUNT];                 /* a pad.<action> line replaced the default (#154 keeps it) */
 } Input;
 
 /* Fill `in` with the built-in defaults, then apply the config's `key.*` and
  * `pad.*` overrides (each replaces the whole action).  Returns the number of
  * overrides applied; unknown actions/names warn on stderr and are skipped. */
 int input_init(Input *in, const Config *cfg);
+
+/* #154 Modern controls: swap the controller's DEFAULT buttons to the Xbox-style set -- A JUMP (and
+ * not Up), X sword, B magic, Y the combo (SWIPE), Start the status screen, Back the in-game menu --
+ * or back to the classic set (A Up, X sword, Y magic, Start menu, Back status).  An action the
+ * player bound with a pad.<action> line keeps that binding either way.  The keyboard is unchanged
+ * (ACT_JUMP is D in both). */
+void input_set_modern(Input *in, int on);
 
 /* Polled: is `act`'s key held?  `town` selects the town or cavern default set.
  * While `combo` is set (a Ctrl/Alt save-load key just fired) a bound modifier

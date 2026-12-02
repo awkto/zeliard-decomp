@@ -44,6 +44,9 @@ enum {                                  /* what a row is bound to (the host's sw
     MI_FIX_FEATHER,                     /* #150: the Kioku Feather goes to the last sage */
     MI_FAST_TALK,                       /* #148: fast shops and talk (text at once, waits faster) */
     MI_MODERN_UI,                       /* #152: Modern UI (no keyboard needed in play; the speed's - / +, #145) */
+    MI_MODERN_CTL,                      /* #154: Modern controls (JUMP its own button, Up only doors / ladders, Xbox-style layout) */
+    MI_SPEED_STRIP,                     /* #154: the touch - SPEED n + strip back on screen (Modern UI; hidden by default) */
+    MI_RESTORE,                         /* #154: the original's F7 Restore Game, without a keyboard (an action that closes the menu) */
     MI_KEYS,                            /* MK_INFOLIST: the key reference (host rows) */
     MI_TEXT,                            /* MK_INFO: a fixed line of text */
     MI_LEG_HIDE,                        /* #149: the legend hides what has not been reached (on by default) */

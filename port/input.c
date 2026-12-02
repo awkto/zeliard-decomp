@@ -11,7 +11,7 @@ static const char *const ACT_NAMES[ACT_COUNT] = {
     [ACT_SWORD] = "sword", [ACT_MAGIC] = "magic", [ACT_MENU] = "menu", [ACT_PAUSE] = "pause",
     [ACT_FILTER] = "filter", [ACT_FULLSCREEN] = "fullscreen", [ACT_SCREENSHOT] = "screenshot",
     [ACT_MUSIC] = "music", [ACT_SFX] = "sfx",
-    [ACT_QUICKSAVE] = "quicksave", [ACT_QUICKLOAD] = "quickload", [ACT_RESTORE] = "restore", [ACT_SPEED] = "speed", [ACT_TURBO] = "turbo", [ACT_MAP] = "map", [ACT_COMBO] = "combo", [ACT_AUTOFIRE] = "autofire", [ACT_ZOOM] = "zoom", [ACT_SMOOTH] = "smooth", [ACT_WIDE] = "wide", [ACT_LEGEND] = "legend",
+    [ACT_QUICKSAVE] = "quicksave", [ACT_QUICKLOAD] = "quickload", [ACT_RESTORE] = "restore", [ACT_SPEED] = "speed", [ACT_TURBO] = "turbo", [ACT_MAP] = "map", [ACT_COMBO] = "combo", [ACT_AUTOFIRE] = "autofire", [ACT_ZOOM] = "zoom", [ACT_SMOOTH] = "smooth", [ACT_WIDE] = "wide", [ACT_LEGEND] = "legend", [ACT_JUMP] = "jump",
     [ACT_SAVE1] = "save1", [ACT_SAVE1 + 1] = "save2", [ACT_SAVE1 + 2] = "save3",
     [ACT_SAVE1 + 3] = "save4", [ACT_SAVE1 + 4] = "save5", [ACT_SAVE1 + 5] = "save6",
     [ACT_SAVE1 + 6] = "save7", [ACT_SAVE1 + 7] = "save8", [ACT_SAVE1 + 8] = "save9",
@@ -82,6 +82,7 @@ static void default_key(KeyBind *b, int act, int town)
     case ACT_SMOOTH:     kb_set(b, 0, SDL_SCANCODE_T, -1); return;
     case ACT_WIDE:       kb_set(b, 0, SDL_SCANCODE_W, -1); return;
     case ACT_LEGEND:     kb_set(b, 0, SDL_SCANCODE_L, -1); return;     /* #149 */
+    case ACT_JUMP:       kb_set(b, 0, SDL_SCANCODE_D, -1); return;     /* #154: read only under Modern controls */
     case ACT_SCREENSHOT: kb_set(b, 0, SDL_SCANCODE_F12, -1); return;
     case ACT_MUSIC:      kb_set(b, 0, SDL_SCANCODE_F1, -1); return;
     case ACT_SFX:        kb_set(b, 0, SDL_SCANCODE_F2, -1); return;
@@ -130,6 +131,22 @@ static void default_pad(PadBind *b, int act)
 #endif
     case ACT_TURBO: pb_set(b, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, -1); return;
     default: b->n = 0; return;
+    }
+}
+
+/* #154 Modern controls: the Xbox-style face buttons (A jump, X attack, Y swipe, B magic), Start the
+ * status screen (the inventory), Back / View the in-game menu */
+static void modern_pad(PadBind *b, int act)
+{
+    switch (act) {
+    case ACT_UP:    pb_set(b, SDL_CONTROLLER_BUTTON_DPAD_UP, -1); return;
+    case ACT_JUMP:  pb_set(b, SDL_CONTROLLER_BUTTON_A, -1); return;
+    case ACT_SWORD: pb_set(b, SDL_CONTROLLER_BUTTON_X, -1); return;
+    case ACT_MAGIC: pb_set(b, SDL_CONTROLLER_BUTTON_B, -1); return;
+    case ACT_COMBO: pb_set(b, SDL_CONTROLLER_BUTTON_Y, -1); return;
+    case ACT_MENU:  pb_set(b, SDL_CONTROLLER_BUTTON_START, -1); return;
+    case ACT_PAUSE: pb_set(b, SDL_CONTROLLER_BUTTON_BACK, -1); return;
+    default: default_pad(b, act); return;
     }
 }
 
@@ -223,6 +240,7 @@ int input_init(Input *in, const Config *cfg)
         default_key(&in->cav[a], a, 0);
         default_key(&in->town[a], a, 1);
         default_pad(&in->pad[a], a);
+        in->pad_user[a] = 0;
     }
     int n = 0;
     for (int i = 0; i < cfg->n_key; i++) {
@@ -237,9 +255,17 @@ int input_init(Input *in, const Config *cfg)
         if (a < 0) { fprintf(stderr, "[input] pad.%s: unknown action (ignored)\n", cfg->pad[i].action); continue; }
         PadBind b;
         if (parse_pad(&b, cfg->pad[i].action, cfg->pad[i].value) == 0) continue;
-        in->pad[a] = b; n++;
+        in->pad[a] = b; in->pad_user[a] = 1; n++;
     }
     return n;
+}
+
+void input_set_modern(Input *in, int on)
+{
+    for (int a = 0; a < ACT_COUNT; a++) {
+        if (in->pad_user[a]) continue;
+        if (on) modern_pad(&in->pad[a], a); else default_pad(&in->pad[a], a);
+    }
 }
 
 static int is_modifier_key(SDL_Scancode sc)

@@ -16,6 +16,9 @@ static const MenuItem p_main[] = {
     { MK_SLIDER,  MI_SPEED,     0, "Speed",         0,           0, 9, 1, U, "F9", NULL },   /* Modern UI (#145): one step from the game, left / right live */
     { MK_SUBMENU, MI_NONE,      0, "Save state",    MP_SAVE,     0, 0, 0, 0, "Ctrl+1-9", NULL },
     { MK_SUBMENU, MI_NONE,      0, "Load state",    MP_LOAD,     0, 0, 0, 0, "Alt+1-9", NULL },
+    { MK_ACTION,  MI_SAVE_SLOT, -1, "Quick save",   0,           0, 0, 0, M, NULL, NULL },   /* #154: the touch SAVE / LOAD pills moved here */
+    { MK_ACTION,  MI_LOAD_SLOT, -1, "Quick load",   0,           0, 0, 0, M, NULL, NULL },
+    { MK_ACTION,  MI_RESTORE,   0, "Restore game",  0,           0, 0, 0, 0, "F7", NULL },   /* #154: the original's F7, keyboard-free */
     { MK_SUBMENU, MI_NONE,      0, "Display",       MP_DISPLAY,  0, 0, 0, 0, NULL, NULL },
     { MK_SUBMENU, MI_NONE,      0, "Audio",         MP_AUDIO,    0, 0, 0, 0, NULL, NULL },
     { MK_SUBMENU, MI_NONE,      0, "Game",          MP_GAME,     0, 0, 0, 0, NULL, NULL },
@@ -72,6 +75,7 @@ static const MenuItem p_audio[] = {
 static const MenuItem p_game[] = {
     { MK_SLIDER, MI_SPEED, 0, "Speed",         0, 0, 9, 1, 0, "F9", NULL },
     { MK_TOGGLE, MI_MODERN_UI, 0, "Modern UI", 0, 0, 1, 1, 0, NULL, NULL },   /* #152: nothing in play needs a keyboard */
+    { MK_TOGGLE, MI_MODERN_CTL, 0, "Modern controls", 0, 0, 1, 1, 0, NULL, NULL },   /* #154: JUMP button, Up only doors / ladders */
     { MK_INFO,   MI_TEXT,  0, "Combo attack",  0, 0, 0, 0, D, NULL, "hold A" },
     { MK_INFO,   MI_TEXT,  0, "Auto-fire",     0, 0, 0, 0, D, NULL, "hold S" },
     { MK_INFO,   MI_TEXT,  0, "Held thrust",   0, 0, 0, 0, D, NULL, "Down + S" },
@@ -92,6 +96,7 @@ static const MenuItem p_controls[] = {
     { MK_SLIDER,   MI_TOUCH_SIZE,    0, "Size",               0, 50, 200, 10, M, NULL, NULL },
     { MK_SLIDER,   MI_TOUCH_OPACITY, 0, "Opacity",            0, 10, 100, 10, M, NULL, NULL },
     { MK_TOGGLE,   MI_TOUCH_HAPTICS, 0, "Vibrate on press",   0, 0,  1,  1, M, NULL, NULL },
+    { MK_TOGGLE,   MI_SPEED_STRIP,   0, "Speed buttons",      0, 0,  1,  1, M, NULL, NULL },   /* #154: the - SPEED + strip (Modern UI) */
     { MK_INFOLIST, MI_KEYS,          0, "",                   0, 0,  0,  0, D, NULL, NULL },
     { MK_BACK,     MI_NONE,          0, "Back",               0, 0,  0,  0, 0, "Esc", NULL },
 };

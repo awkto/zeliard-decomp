@@ -212,6 +212,9 @@ typedef struct {
      * keep presenting, sm_gap_ms the least time between two such presents (the display period) */
     int smooth, sm_live;
     int modern_ui;                      /* #152 Modern UI: no keyboard needed in play (the touch strip, the speed's - / +, #145) */
+    int modern_ctl;                     /* #154 Modern controls: JUMP its own input (Game.modern_jump), the Xbox-style pad and touch layout */
+    int in_town;                        /* #154: the last step was a town's (the touch JUMP reads OK there) */
+    int any_press;                      /* #154: a touch or a pad button since the cutscene's last poll (any of them skips an act) */
     int last_dev;                       /* #152: the device last used (PD_*, -1 none yet): which hint the prompts show */
     uint8_t pad_dlg_dirs;               /* #152: the stick's directions at the last dialog poll (its edges are the moves) */
     uint8_t name_q[24]; int name_qn;    /* #152: FF29 bytes still to type into the sage's name box, one a poll */
@@ -1160,6 +1163,22 @@ static void modern_ui_set(App *a, int on)
 }
 #endif
 
+#ifdef HAVE_SDL
+/* #154 Modern controls (the Game page's row; --modern-controls, modern_controls= in the config): input only, live.
+ * The pad's default buttons swap to the Xbox-style set, the touch overlay takes the modern look and its JUMP
+ * becomes its own input; the engine's Game.modern_jump follows it at the next step (present / town_present). */
+static void modern_ctl_set(App *a, int on)
+{
+    a->modern_ctl = on != 0;
+    input_set_modern(&a->in, a->modern_ctl);
+    touch_set_controls(&a->touch, a->modern_ctl);
+    autoatk_reset(&a->atk);
+    fprintf(stderr, "[ui] modern controls: %s\n", a->modern_ctl ? "on" : "off");
+    statekeys_osd(&a->sk, "MODERN CONTROLS: %s", a->modern_ctl ? "ON" : "OFF");
+    PREFS_CHANGED(a);
+}
+#endif
+
 /* F1 / F2 (STICK's own hotkeys): music and sound effects on / off */
 static void music_set(App *a, int on) { music_on = on != 0; audio_music_enable(music_on); PREFS_CHANGED(a); }
 static void sfx_set(App *a, int on)   { sfx_on = on != 0; audio_sfx_enable(sfx_on); PREFS_CHANGED(a); }
@@ -1324,6 +1343,8 @@ static void present_out(App *a, int sw, int sh, int dump)
         touch_set_labels(&a->touch, touch_prompt_labels(a));
         /* Modern UI (#152, #145): the strip's digits and Y / N only while the game prompts for them, else - SPEED + */
         touch_set_modern(&a->touch, a->modern_ui);
+        touch_set_controls(&a->touch, a->modern_ctl);                  /* #154 */
+        touch_set_town(&a->touch, a->in_town);
         touch_set_keys(&a->touch, touch_prompt_keys(a));
         touch_set_speed(&a->touch, SPEED_DIGIT(a->speed));
         touch_set_zoom_lit(&a->touch, a->zoom != ZOOM_NORMAL);
@@ -1458,6 +1479,8 @@ static int mh_get(void *ctx, int id, int arg)
     case MI_FIX_FEATHER:   return a->fix_feather;
     case MI_FAST_TALK:     return a->fast_talk;
     case MI_MODERN_UI:     return a->modern_ui;
+    case MI_MODERN_CTL:    return a->modern_ctl;
+    case MI_SPEED_STRIP:   return a->touch.speed_strip;
     case MI_FULLSCREEN:    return a->fullscreen;
     case MI_MUSIC:         return music_on;
     case MI_SFX:           return sfx_on;
@@ -1486,6 +1509,8 @@ static void mh_set(void *ctx, int id, int arg, int v)
     case MI_FIX_FEATHER: fix_feather_set(a, v); break;
     case MI_FAST_TALK:  fast_talk_set(a, v); break;
     case MI_MODERN_UI:  modern_ui_set(a, v); break;
+    case MI_MODERN_CTL: modern_ctl_set(a, v); break;
+    case MI_SPEED_STRIP: touch_set_speed_strip(&a->touch, v); a->touch_cfg = 1; break;
     case MI_FULLSCREEN: if ((v != 0) != (a->fullscreen != 0)) toggle_fullscreen(a); break;
     case MI_ASPECT:     aspect_set(a, v); break;
     case MI_VIDEO:      a->video_next = v == a->video ? -1 : v;            /* the driver is chosen at start-up */
@@ -1566,6 +1591,7 @@ static int mh_act(void *ctx, int id, int arg)
     case MI_LOAD_SLOT: statekeys_request(&a->sk, &a->sh, STATE_REQ_LOAD, arg); return 1;
     case MI_MAP:       a->paused = 0; mv_toggle(a, a->menu_g); return 1;
     case MI_QUIT:      a->quit = 1; return 1;
+    case MI_RESTORE:   a->restore_req = 1; return 1;   /* #154: F7 without a keyboard; the dialog opens at the next step */
     default:           return 0;
     }
 }
@@ -1601,7 +1627,7 @@ static int legend_info(App *a, int pg, int i, char *label, size_t ln, char *valu
 static int mh_info(void *ctx, int id, int i, char *label, size_t ln, char *value, size_t vn)
 {
     static const struct { const char *label; int act; } K[] = {
-        { "Walk left / right", -2 }, { "Jump, climb, door", ACT_UP }, { "Crouch, climb down", ACT_DOWN },
+        { "Walk left / right", -2 }, { "Jump, climb, door", ACT_UP }, { "Jump (Modern controls)", ACT_JUMP }, { "Crouch, climb down", ACT_DOWN },
         { "Sword", ACT_SWORD }, { "Magic", ACT_MAGIC }, { "Status screen", ACT_MENU }, { "Menu (pause)", ACT_PAUSE },
         { "Combo attack (hold)", ACT_COMBO }, { "Auto-fire (hold)", ACT_AUTOFIRE }, { "Fast-forward (hold)", ACT_TURBO },
         { "Map", ACT_MAP }, { "Legend", ACT_LEGEND }, { "Display filter", ACT_FILTER }, { "Zoom", ACT_ZOOM }, { "Widescreen", ACT_WIDE },
@@ -1667,6 +1693,11 @@ static int menu_event(App *a, Game *g, const SDL_Event *e)
     if (e->type == SDL_KEYDOWN && !(e->key.keysym.sym == SDLK_ESCAPE || e->key.keysym.sym == SDLK_AC_BACK)
         && input_event_match(&a->in, ACT_PAUSE, &e->key) && !e->key.repeat) {
         menu_toggle(a);                                  /* a rebound pause key closes it too */
+        return 1;
+    }
+    if (e->type == SDL_CONTROLLERBUTTONDOWN && e->cbutton.button != SDL_CONTROLLER_BUTTON_START
+        && input_pad_event_match(&a->in, ACT_PAUSE, e->cbutton.button)) {
+        menu_toggle(a);                                  /* #154: the button that opened it (Back / View under Modern controls) closes it */
         return 1;
     }
     int r = menu_ui_event(&a->menu, &a->menu_host, e, a->win, a->ren);
@@ -1762,6 +1793,7 @@ static void pump_events(App *a, Game *g)
         case SDL_CONTROLLERBUTTONDOWN:
             touch_note_other_input(&a->touch);
             a->last_dev = PD_PAD;
+            a->any_press = 1;                        /* #154: a cutscene's act skip */
             if (a->modern_ui && !a->mv_open && !input_pad_event_match(&a->in, ACT_PAUSE, e.cbutton.button)) {
                 int b = e.cbutton.button, pin = PI_NONE;
                 if (a->rest.state || a->spd.state || a->sync_dlg) {    /* #152: a dialog: A / sword = OK, B / magic = BACK, the d-pad moves */
@@ -1866,10 +1898,12 @@ static void pump_events(App *a, Game *g)
     TouchEvent te;
     int tdirs = touch_dirs(&a->touch);
     while (touch_next_event(&a->touch, &te)) {
+        a->any_press = 1;                                         /* #154: any control or a tap skips a cutscene's act */
         if (a->rest.state || a->spd.state || a->sync_dlg) {      /* the F7 / F9 / sync dialogs take touch as keys */
             int sym = 0;
             switch (te.kind) {
             case TEV_ESC:   sym = SDLK_ESCAPE; break;
+            case TEV_MENU:  if (a->touch.style == TST_MODERN) sym = SDLK_ESCAPE; break;   /* #154: no ESC pill: the gear cancels */
             case TEV_ITEMS: sym = SDLK_RETURN; break;     /* Modern UI: Enter is OK (prompt_pin) */
             case TEV_QSAVE: case TEV_QLOAD: break;
             case TEV_CHAR:  sym = (te.ch >= 'A' && te.ch <= 'Z') ? te.ch + 32 : te.ch; break;
@@ -2358,6 +2392,9 @@ static void usage(void)
         "  --modern-ui[=0|1], --no-modern-ui  Modern UI: nothing in play needs a keyboard; the touch strip is the\n"
         "                speed's - / + (digits and Y / N only while the game asks for them) and the SPD pill is ZOOM\n"
         "                (on by default on Android, off elsewhere; modern_ui= in the config)\n"
+        "  --modern-controls[=0|1], --no-modern-controls  Modern controls: JUMP is its own button (pad A, key D, the touch\n"
+        "                JUMP) and Up only enters doors, climbs and rides lifts; pad X attack, Y swipe (the combo), B magic,\n"
+        "                Start the status screen, Back the menu (on by default on Android, off elsewhere; modern_controls=)\n"
         "  --fix-feather the Kioku Feather returns the hero to the furthest sage he has spoken to, not always to Muralla\n"
         "                as the original does (gameplay change, off by default; fix_feather= in the config, the menu's Fixes page)\n"
         "  --fast-talk   shops and sages print a page of text at once (the keys still turn the pages), and their\n"
@@ -3080,7 +3117,10 @@ static void cutscene_present(Cutscene *c)
     if (!slept) emscripten_sleep(0);        /* ASYNCIFY: yield to the browser (see frame_wait) */
 #endif
     const Uint8 *k = SDL_GetKeyboardState(NULL);
-    c->key = (uint8_t)(k[SDL_SCANCODE_SPACE] || k[SDL_SCANCODE_RETURN] || k[SDL_SCANCODE_KP_ENTER]);
+    /* #154: under Modern UI / Modern controls any pad button or touch (a tap anywhere) skips the act too, as Space does */
+    int any = (a->modern_ui || a->modern_ctl) && a->any_press;
+    a->any_press = 0;
+    c->key = (uint8_t)(k[SDL_SCANCODE_SPACE] || k[SDL_SCANCODE_RETURN] || k[SDL_SCANCODE_KP_ENTER] || any);
 #endif
 }
 
@@ -3593,7 +3633,7 @@ static void present(Game *g)
     audio_hotkeys(a, k);
     /* Paused: hand the engine a frame of nothing rather than the keys the
      * player is using to talk to the pause screen. */
-    if (a->paused) { touch_take(&a->touch, NULL); autoatk_reset(&a->atk); g->dirs = 0; set_buttons(g, 0); g->menu_key = 0; return; }
+    if (a->paused) { touch_take(&a->touch, NULL); autoatk_reset(&a->atk); g->dirs = 0; g->jump = 0; set_buttons(g, 0); g->menu_key = 0; return; }
     /* #143: the controls as held now OR tapped since the last step, so a tap shorter than the step is not lost */
     TouchSample ts;
     touch_take(&a->touch, &ts);
@@ -3605,7 +3645,14 @@ static void present(Game *g)
     int combo = a->sk_combo;
     b |= key_btns(a, k, 0, combo);
     b |= ts.buttons & ~1;                        /* #139: the touch SWORD is the auto-fire (S), as on the shipped apps */
-    autoatk_step(&a->atk, input_key_down(&a->in, ACT_COMBO, 0, k, combo) || ts.combo,
+    a->in_town = 0; a->any_press = 0;
+    {   /* #154 Modern controls: JUMP (touch, pad A, key D) is the engine's own jump input; off, nothing here changes:
+         * the touch JUMP is already Up in ts.dirs, and the pad / key JUMP bindings are not read */
+        int jump = ts.jump || (a->modern_ctl && (input_pad_down(&a->in, ACT_JUMP, a->pad) || input_key_down(&a->in, ACT_JUMP, 0, k, combo)));
+        g->jump = (uint8_t)ctl_jump(a->modern_ctl, 0, 0, jump, &g->dirs, &b);
+        g->modern_jump = (uint8_t)(a->modern_ctl != 0);
+    }
+    autoatk_step(&a->atk, input_key_down(&a->in, ACT_COMBO, 0, k, combo) || ts.combo || input_pad_down(&a->in, ACT_COMBO, a->pad),
                  input_key_down(&a->in, ACT_AUTOFIRE, 0, k, combo) || ts.sword, &g->dirs, &b);
     set_buttons(g, b);
     g->menu_key = (uint8_t)(key_menu(a, k, 0) || pad_menu(a));   /* FF18 bit0 */
@@ -3726,6 +3773,13 @@ static void town_present(Town *t)
     int combo = a->sk_combo;
     b |= key_btns(a, k, 1, combo);
     b |= ts.buttons;
+    a->in_town = 1; a->any_press = 0;
+    {   /* #154 Modern controls: a town has no jump; JUMP is OK (talk, pick), as A is on a pad (autoatk.h ctl_jump) */
+        int jump = ts.jump || (a->modern_ctl && (input_pad_down(&a->in, ACT_JUMP, a->pad) || input_key_down(&a->in, ACT_JUMP, 1, k, combo)));
+        uint8_t td = (uint8_t)d;
+        ctl_jump(a->modern_ctl, 1, shop_text_entry, jump, &td, &b);
+        t->dirs = td; d = td;
+    }
     {   /* the A / S keys are cavern-only (Up is a door here); the touch Combo keeps its old town behaviour */
         uint8_t td = d;
         autoatk_step(&a->atk, ts.combo, 0, &td, &b);
@@ -3792,6 +3846,7 @@ static void config_capture(Config *c, const App *a, const char *dir, int backend
     c->fix_feather = a->fix_feather;
     c->fast_talk = a->fast_talk;
     c->modern_ui = a->modern_ui;        /* #152 */
+    c->modern_controls = a->modern_ctl; /* #154 */
     c->legend_hide = a->legend_hide;    /* #149 */
     c->speed = a->speed;                /* #145: F9, the menu's Speed row and the touch strip's - / + */
     snprintf(c->video, sizeof c->video, "%s", video_mode_name(a->video_next >= 0 ? a->video_next : a->video));   /* #139: a menu pick is for the next start */
@@ -3807,6 +3862,7 @@ static void config_capture(Config *c, const App *a, const char *dir, int backend
         c->touch_size = a->touch.size;
         c->touch_opacity = a->touch.opacity;
         c->touch_haptics = a->haptics;
+        c->touch_speed_strip = a->touch.speed_strip;   /* #154 */
         snprintf(c->orientation, sizeof c->orientation, "%s", a->landscape ? "landscape" : "portrait");
     }
 #endif
@@ -3864,6 +3920,7 @@ int main(int argc, char **argv)
     a.last_dev = -1;                            /* #152: no device used yet */
 #ifdef __ANDROID__
     a.modern_ui = 1;                            /* #152: a phone has no keyboard */
+    a.modern_ctl = 1;                           /* #154: a JUMP button and the Xbox-style layout on a phone */
     a.menu_layout = MENU_LAYOUT_MOBILE;         /* #139: touch first on a phone */
 #else
     a.menu_layout = MENU_LAYOUT_DESKTOP;
@@ -3902,7 +3959,7 @@ int main(int argc, char **argv)
      * only the rest (a flag always wins). */
     int have_scale = 0, have_fullscreen = 0, have_zoom = 0, have_smooth = 0, have_wide = 0, have_video = 0, have_filter = 0,
         have_aspect = 0, have_music = 0, have_speaker = 0, have_split = 0, have_fix_feather = 0, have_fast_talk = 0,
-        have_speed = 0, have_modern = 0;
+        have_speed = 0, have_modern = 0, have_mctl = 0;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--dir") && i + 1 < argc) dir = argv[++i];
         else if (!strcmp(argv[i], "--map") && i + 1 < argc) { map_idx = (int)strtol(argv[++i], NULL, 0); explicit_start = 1; }
@@ -3944,6 +4001,9 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--fast-talk")) { a.fast_talk = 1; have_fast_talk = 1; }       /* #148: shop text at once, waits faster */
         else if (!strcmp(argv[i], "--modern-ui")) { a.modern_ui = 1; have_modern = 1; }   /* #152 */
         else if (!strcmp(argv[i], "--no-modern-ui")) { a.modern_ui = 0; have_modern = 1; }
+        else if (!strcmp(argv[i], "--modern-controls")) { a.modern_ctl = 1; have_mctl = 1; }   /* #154 */
+        else if (!strcmp(argv[i], "--no-modern-controls")) { a.modern_ctl = 0; have_mctl = 1; }
+        else if (!strncmp(argv[i], "--modern-controls=", 18) && (argv[i][18] == '0' || argv[i][18] == '1') && !argv[i][19]) { a.modern_ctl = argv[i][18] - '0'; have_mctl = 1; }
         else if (!strncmp(argv[i], "--modern-ui=", 12) && (argv[i][12] == '0' || argv[i][12] == '1') && !argv[i][13]) { a.modern_ui = argv[i][12] - '0'; have_modern = 1; }
         else if (!strcmp(argv[i], "--no-split-step")) { a.split = 0; have_split = 1; }   /* #145: it is on by default */
         else if (!strncmp(argv[i], "--split-step=", 13) && (argv[i][13] == '0' || argv[i][13] == '1') && !argv[i][14]) { a.split = argv[i][13] - '0'; have_split = 1; }
@@ -4079,6 +4139,7 @@ int main(int argc, char **argv)
         if (!have_split && cfg.split_step >= 0) a.split = cfg.split_step;     /* the web build: off unless asked (no per-refresh present yet) */
 #endif
         if (!have_modern && cfg.modern_ui >= 0) a.modern_ui = cfg.modern_ui;   /* #152 */
+        if (!have_mctl && cfg.modern_controls >= 0) a.modern_ctl = cfg.modern_controls;   /* #154 */
         if (cfg.legend_hide >= 0) a.legend_hide = cfg.legend_hide;            /* #149 */
         if (!have_speed) {                      /* #145: the player's speed, else digit 6; the engine's own default stays 5 */
             a.speed = cfg.speed >= 1 && cfg.speed <= 10 ? cfg.speed : SPEED_PLAYER_DEFAULT;
@@ -4104,6 +4165,11 @@ int main(int argc, char **argv)
     if (touch_mode < 0) touch_mode = 0;
 #ifdef HAVE_SDL
     touch_init(&a.touch, touch_mode, a.headless ? -1 : cfg.touch_size, a.headless ? -1 : cfg.touch_opacity);
+    /* #154: the pad's Xbox-style defaults and the touch look.  The engine's Game.modern_jump is only ever set by the
+     * live input path (present / town_present), never headless: --trace, --script and the scenarios read the original */
+    input_set_modern(&a.in, a.modern_ctl);
+    touch_set_controls(&a.touch, a.modern_ctl);
+    touch_set_speed_strip(&a.touch, !a.headless && cfg.touch_speed_strip == 1);
 #endif
     a.haptics = cfg.touch_haptics != 0;                   /* #139: on unless switched off */
     a.landscape = !strcmp(cfg.orientation, "landscape");

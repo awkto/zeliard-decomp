@@ -537,7 +537,13 @@ static int no_overlap(const TouchLayout *L)
     for (int i = 0; i < TC_COUNT; i++)
         for (int j = i + 1; j < TC_COUNT; j++) {
             const TouchCtl *a = &L->c[i], *b = &L->c[j];
-            if (a->w > 0 && b->w > 0 && a->x < b->x + b->w && b->x < a->x + a->w && a->y < b->y + b->h && b->y < a->y + a->h) return 0;
+            if (a->w > 0 && b->w > 0 && a->x < b->x + b->w && b->x < a->x + a->w && a->y < b->y + b->h && b->y < a->y + a->h) {
+                if (a->shape == TSH_CIRCLE && b->shape == TSH_CIRCLE) {   /* two discs: their boxes may meet (#154's diamond) */
+                    long dx = (a->x + a->w / 2) - (b->x + b->w / 2), dy = (a->y + a->h / 2) - (b->y + b->h / 2), rr = a->w / 2 + b->w / 2;
+                    if (dx * dx + dy * dy >= rr * rr) continue;
+                }
+                return 0;
+            }
         }
     return 1;
 }
@@ -557,9 +563,11 @@ static void t_modern(void)
     touch_set_modern(&t, 1);
     touch_set_speed(&t, 6);
     ck(strip_cells_shown(L) == 0, "on: no Z, digits or Y / N in play");
-    ck(L->c[TC_SPDDN].w > 0 && L->c[TC_SPDDN].x == z0 && L->c[TC_SPDDN].y == zy && L->c[TC_SPDVAL].x > L->c[TC_SPDDN].x &&
+    ck(L->c[TC_SPDDN].w == 0 && L->c[TC_SPDVAL].w == 0 && L->c[TC_SPDUP].w == 0, "#154: the speed strip is hidden by default (the menu sets the speed)");
+    touch_set_speed_strip(&t, 1);               /* the Controls page's Speed buttons row */
+    ck(L->c[TC_SPDDN].w > 0 && L->c[TC_SPDDN].x == z0 && L->c[TC_SPDDN].y != zy && L->c[TC_SPDDN].y > L->c[TC_GEAR].y && L->c[TC_SPDVAL].x > L->c[TC_SPDDN].x &&
        L->c[TC_SPDUP].x > L->c[TC_SPDVAL].x && L->c[TC_SPDUP].x + L->c[TC_SPDUP].w == nr,
-       "on: - SPEED + across the strip's whole row, in that order");
+       "on: - SPEED + across the strip's whole row (under #154's system row), in that order");
     ck(!strcmp(L->c[TC_SPDDN].label, "-") && !strcmp(L->c[TC_SPDUP].label, "+") && !strcmp(L->c[TC_SPDVAL].label, "SPEED 6"),
        "the labels: -, SPEED 6, + (%s)", L->c[TC_SPDVAL].label);
     touch_set_speed(&t, 9);
@@ -585,13 +593,13 @@ static void t_modern(void)
        !strcmp(L->c[TC_KEY0 + 9].label, "NEW") && L->c[TC_SPDDN].w == 0, "the sage's box: one NEW key over the whole strip");
     ck(tap(&t, TC_KEY0 + 9, &e) == TEV_NEWNAME, "...that asks for the default name, not an 'N'");
     ck(no_overlap(L), "...nothing overlaps");
-    ck(!strcmp(L->c[TC_SWORD].label, "SWORD") && !strcmp(L->c[TC_MAGIC].label, "MAGIC"), "SWORD / MAGIC as ever until a prompt says");
+    ck(!strcmp(L->c[TC_SWORD].label, "ATTACK") && !strcmp(L->c[TC_MAGIC].label, "MAGIC"), "ATTACK / MAGIC (#154's modern look) until a prompt says");
     touch_set_labels(&t, TL_PICKBACK);
     ck(!strcmp(L->c[TC_SWORD].label, "PICK") && !strcmp(L->c[TC_MAGIC].label, "BACK") && !strcmp(L->c[TC_ITEMS].label, "OK") &&
-       !strcmp(L->c[TC_JUMP].label, "JUMP"), "the sage's box: PICK, BACK, the ENTER pill reads OK (not a dialog: JUMP stays)");
+       !strcmp(L->c[TC_JUMP].label, "JUMP"), "the sage's box: PICK, BACK, the START pill reads OK (not a dialog: JUMP stays)");
     ck(tap(&t, TC_ITEMS, &e) == TEV_ITEMS, "...and still sends Enter");
     touch_set_labels(&t, TL_CLASSIC);
-    ck(!strcmp(L->c[TC_SWORD].label, "SWORD") && !strcmp(L->c[TC_ITEMS].label, "ENTER"), "classic again: the old labels");
+    ck(!strcmp(L->c[TC_SWORD].label, "ATTACK") && !strcmp(L->c[TC_ITEMS].label, "START"), "no prompt again: the modern look's labels");
     touch_set_keys(&t, TK_YN);
     touch_set_dialog(&t, 1);
     ck(!strcmp(L->c[TC_SWORD].label, "PICK") && !strcmp(L->c[TC_MAGIC].label, "DEL"), "a dialog, classic labels: PICK / DEL");
@@ -623,6 +631,107 @@ static void t_modern(void)
     touch_set_modern(&t, 0);
     ck(strip_cells_shown(L) == TC_NSTRIP && L->c[TC_SPDVAL].w == 0 && !strcmp(L->c[TC_SPEED].label, "SPD") && tap(&t, TC_SPEED, &e) == TEV_SPEED,
        "off again: the strip and SPD as they were");
+}
+
+/* #154: the modern look (Modern UI or Modern controls) and Modern controls' own JUMP */
+static void t_controls(void)
+{
+    printf("modern controls ");
+    static const struct { int w, h; } SZ[] = { {1080, 2400}, {2400, 1080}, {390, 844}, {844, 390}, {1280, 720}, {1024, 768}, {720, 1280} };
+    for (unsigned k = 0; k < sizeof SZ / sizeof SZ[0]; k++) {
+        int w = SZ[k].w, h = SZ[k].h, cx, cy, cw, ch;
+        Touch t;
+        touch_init(&t, TOUCH_ON, -1, -1);
+        picture(w, h, &cx, &cy, &cw, &ch);
+        touch_set_content(&t, w, h, cx, cy, cw, ch);
+        touch_set_controls(&t, 1);
+        const TouchLayout *L = &t.L;
+        ck(t.style == TST_MODERN && L->style == TST_MODERN, "%dx%d: Modern controls pick the modern look", w, h);
+        ck(L->c[TC_ESC].w == 0 && L->c[TC_QSAVE].w == 0 && L->c[TC_QLOAD].w == 0, "%dx%d: no ESC, SAVE or LOAD pill", w, h);
+        ck(L->c[TC_GEAR].w > 0 && L->c[TC_ITEMS].w > 0 && L->c[TC_MAP].w > 0 && L->c[TC_SPEED].w > 0 && L->c[TC_TURBO].w > 0 &&
+           !strcmp(L->c[TC_ITEMS].label, "START") && !strcmp(L->c[TC_SPEED].label, "ZOOM"), "%dx%d: gear, START, MAP, ZOOM, FF", w, h);
+        ck(no_overlap(L), "%dx%d: nothing overlaps", w, h);
+        int inside = 1, clear = 1;
+        for (int i = 0; i < TC_COUNT; i++) {
+            const TouchCtl *c = &L->c[i];
+            if (c->w <= 0) continue;
+            if (c->x < 0 || c->y < 0 || c->x + c->w > w || c->y + c->h > h) inside = 0;
+            if (!L->overlay && meets_pic(c, L)) clear = 0;
+        }
+        ck(inside && clear, "%dx%d: every control inside the window and off the picture (overlay %d)", w, h, L->overlay);
+        /* the Xbox diamond: A bottom, X left, Y top, B right, and the pad's letters on them */
+        int jx, jy, sx, sy, yx, yy, mx, my;
+        centre(L, TC_JUMP, &jx, &jy); centre(L, TC_SWORD, &sx, &sy); centre(L, TC_COMBO, &yx, &yy); centre(L, TC_MAGIC, &mx, &my);
+        ck(jx == yx && sy == my && jy > sy && yy < sy && sx < jx && mx > jx, "%dx%d: the diamond (A JUMP bottom, X ATTACK left, Y SWIPE top, B MAGIC right)", w, h);
+        ck(L->c[TC_JUMP].badge == 'A' && L->c[TC_SWORD].badge == 'X' && L->c[TC_COMBO].badge == 'Y' && L->c[TC_MAGIC].badge == 'B' &&
+           !strcmp(L->c[TC_SWORD].label, "ATTACK") && !strcmp(L->c[TC_COMBO].label, "SWIPE"), "%dx%d: the labels and the pad letters", w, h);
+        ck(touch_hit(L, jx, jy) == TC_JUMP && touch_hit(L, sx, sy) == TC_SWORD && touch_hit(L, yx, yy) == TC_COMBO && touch_hit(L, mx, my) == TC_MAGIC,
+           "%dx%d: each face button hits itself", w, h);
+        ck(touch_hit(L, jx, sy) == TC_NONE, "%dx%d: the diamond's middle is no button", w, h);
+        int gx, gy; centre(L, TC_GEAR, &gx, &gy);
+        ck(touch_hit(L, gx, gy) == TC_GEAR && L->c[TC_GEAR].x < L->c[TC_ITEMS].x && L->c[TC_ITEMS].x < L->c[TC_MAP].x &&
+           L->c[TC_MAP].x < L->c[TC_SPEED].x && L->c[TC_SPEED].x < L->c[TC_TURBO].x,
+           "%dx%d: the system row's order", w, h);
+        if (L->portrait && !L->overlay) {
+            ck(L->panel && L->stick_cy > (L->panel_y + h) / 2 && jy > L->stick_cy - L->stick_r && L->c[TC_GEAR].y < L->c[TC_ZOOM].y,
+               "%dx%d: the system row and strip under the picture, the stick and the diamond low in the panel", w, h);
+            ck(L->stick_r >= w * 15 / 100 && L->c[TC_JUMP].w / 2 >= w * 7 / 100, "%dx%d: thumb-sized: stick r %d, buttons r %d", w, h, L->stick_r, L->c[TC_JUMP].w / 2);
+            ck(h - (L->c[TC_JUMP].y + L->c[TC_JUMP].h) >= w * 6 / 100, "%dx%d: clear of the gesture bar", w, h);
+        }
+        if (w == 2400) ck(!L->overlay && L->stick_cx < cx && L->c[TC_GEAR].x + L->c[TC_GEAR].w <= cx && jx > cx + cw && L->c[TC_MAP].x >= cx + cw,
+                          "20:9: the left column holds gear, START and the stick, the right one MAP, ZOOM, FF and the diamond");
+    }
+    /* behaviour */
+    Touch t; TouchEvent e; TouchSample sm; int cx, cy, cw, ch, x, y;
+    touch_init(&t, TOUCH_ON, -1, -1);
+    picture(1080, 2400, &cx, &cy, &cw, &ch);
+    touch_set_content(&t, 1080, 2400, cx, cy, cw, ch);
+    TouchLayout classic = t.L;
+    touch_set_controls(&t, 1);
+    ck(tap(&t, TC_ITEMS, &e) == TEV_ITEMS && tap(&t, TC_SPEED, &e) == TEV_ZOOM && tap(&t, TC_GEAR, &e) == TEV_MENU && tap(&t, TC_MAP, &e) == TEV_MAP,
+       "START is the items screen (Enter's job), ZOOM zooms, the gear the menu");
+    centre(&t.L, TC_ITEMS, &x, &y); touch_finger_down(&t, 7, x, y);
+    ck(touch_menu_held(&t), "...START held is the status key, as ENTER was"); touch_finger_up(&t, 7);
+    while (touch_next_event(&t, &e)) {}
+    centre(&t.L, TC_JUMP, &x, &y);
+    touch_finger_down(&t, 3, x, y);
+    ck(touch_jump_held(&t) && !(touch_dirs(&t) & DIR_UP), "Modern controls: JUMP is its own input, not Up");
+    touch_take(&t, &sm);
+    ck(sm.jump == 1 && !(sm.dirs & DIR_UP), "...and the step's sample says jump");
+    touch_finger_up(&t, 3);
+    touch_take(&t, &sm);
+    ck(sm.jump == 0, "...released: no jump");
+    touch_finger_down(&t, 4, x, y); touch_finger_up(&t, 4);
+    touch_take(&t, &sm);
+    ck(sm.jump == 1 && !(sm.dirs & DIR_UP), "a JUMP tap between two steps still counts once (#143's latch)");
+    touch_take(&t, &sm);
+    ck(sm.jump == 0, "...and only once");
+    centre(&t.L, TC_COMBO, &x, &y); touch_finger_down(&t, 5, x, y);
+    ck(touch_combo_held(&t) && (touch_dirs(&t) & (DIR_UP | DIR_DOWN)) == (DIR_UP | DIR_DOWN), "SWIPE is the combo (Up+Down, the pulse in autoatk)");
+    touch_finger_up(&t, 5);
+    touch_set_town(&t, 1);
+    ck(!strcmp(t.L.c[TC_JUMP].label, "OK"), "in a town JUMP reads OK");
+    touch_set_labels(&t, TL_PICKBACK);
+    ck(t.L.c[TC_JUMP].label[0] == 0 && !strcmp(t.L.c[TC_ITEMS].label, "OK"), "the sage's name box: JUMP blank, START reads OK");
+    touch_set_labels(&t, TL_CLASSIC); touch_set_town(&t, 0);
+    touch_set_dialog(&t, 1);
+    ck(!strcmp(t.L.c[TC_ITEMS].label, "OK") && t.L.c[TC_SWORD].badge == 0 && t.L.c[TC_ESC].w == 0, "a dialog: START reads OK, no pad letters, still no ESC");
+    touch_set_dialog(&t, 0);
+    /* Modern UI alone (Modern controls off): the modern look, JUMP still the original's Up */
+    touch_set_controls(&t, 0); touch_set_modern(&t, 1);
+    ck(t.style == TST_MODERN && t.L.c[TC_ESC].w == 0, "Modern UI alone: the modern look too");
+    centre(&t.L, TC_JUMP, &x, &y); touch_finger_down(&t, 6, x, y);
+    ck(!touch_jump_held(&t) && (touch_dirs(&t) & DIR_UP), "...where JUMP is Up, as before");
+    touch_finger_up(&t, 6);
+    /* both off: exactly the classic overlay */
+    touch_set_modern(&t, 0);
+    ck(t.style == TST_CLASSIC && !memcmp(&t.L, &classic, sizeof classic), "both off: the classic layout, byte for byte");
+    ck(t.L.c[TC_ESC].w > 0 && t.L.c[TC_QSAVE].w > 0 && !strcmp(t.L.c[TC_ITEMS].label, "ENTER"), "...ESC, SAVE, LOAD and ENTER back");
+    /* sizes */
+    for (int sz = TOUCH_SIZE_MIN; sz <= TOUCH_SIZE_MAX; sz += 50) {
+        touch_set_controls(&t, 1); touch_set_size(&t, sz);
+        ck(!t.L.overlay && no_overlap(&t.L), "size %d%%: still the panel, nothing overlapping", sz);
+    }
 }
 
 static void t_visibility(void)
@@ -763,6 +872,7 @@ int main(int argc, char **argv)
     t_latch();      printf("ok\n");
     t_events();     printf("ok\n");
     t_modern();     printf("ok\n");
+    t_controls();   printf("ok\n");
     t_visibility(); printf("ok\n");
     printf("%d checks, %d failures\n", checks, failures);
     if (argc >= 3 && !strcmp(argv[1], "--shot")) {

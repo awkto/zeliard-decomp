@@ -364,6 +364,11 @@ struct Game {
     uint8_t  wide;                  /* #126 E: the columns the ring has on each side beyond the original's, for this map (ring_extra) */
     uint8_t  wide_req;              /* the E asked for (the wide view: WIDE_E_MAX; a debug run: ZEL_RING_EXTRA); game_place derives `wide` from it per map */
     uint8_t  dirs;                  /* INT 61h AL: current direction bits */
+    /* #154 Modern controls: a runtime switch, never saved (savestate.c does not write either field).
+     * modern_jump 0 is the original's path, untouched.  With it set, hero_input jumps on `jump` alone
+     * and a lone UP only enters doors, climbs ladders and rides elevators (see hero_input). */
+    uint8_t  modern_jump;
+    uint8_t  jump;                  /* ...the JUMP input, a level like dirs (read only under modern_jump) */
     unsigned frame_no;              /* rendered frames */
     unsigned hazard_frames;         /* frames spent on hazard tiles (damage is stubbed) */
     PresentFn present;

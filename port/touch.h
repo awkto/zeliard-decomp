@@ -57,9 +57,17 @@ typedef struct {
     char sub[8];                         /* a second, smaller line (the combo's "SWORD") */
     int  icon;                           /* TI_*: drawn before / instead of the label */
     int  over;                           /* overlaps the game picture */
+    char badge;                          /* #154 modern style: the pad's face button (A / B / X / Y), drawn small under the label */
 } TouchCtl;
 
+/* #154: the two looks.  TST_CLASSIC is the #139 overlay, unchanged (both toggles off).  TST_MODERN
+ * (Modern UI or Modern controls on) is the redesign: no ESC, ENTER, SAVE, LOAD or SPD pills; a
+ * small system row of gear + START (the items screen, ENTER's old job) and MAP, ZOOM, FF; the face
+ * buttons as an Xbox diamond -- A (bottom) JUMP, X (left) ATTACK, Y (top) SWIPE, B (right) MAGIC. */
+enum { TST_CLASSIC = 0, TST_MODERN };
+
 typedef struct {
+    int style;                           /* TST_*: set by the caller before touch_layout_style() */
     int win_w, win_h, portrait;
     int cx, cy, cw, ch;                  /* where the game picture is drawn */
     int overlay;                         /* 1: no free space, the controls sit over the picture */
@@ -85,6 +93,10 @@ void touch_layout(TouchLayout *L, int w, int h, int size_pct);
  * menu keys above the stick / buttons) when those are wide enough.  When the
  * space is not there they overlay the picture and `overlay` is set. */
 void touch_layout_in(TouchLayout *L, int w, int h, int size_pct, int cx, int cy, int cw, int ch);
+/* The same in a given look (TST_*); touch_layout_in is TST_CLASSIC. */
+void touch_layout_style(TouchLayout *L, int w, int h, int size_pct, int cx, int cy, int cw, int ch, int style);
+/* Is control `id` part of this look (TST_MODERN drops ESC, SAVE, LOAD)? */
+int  touch_ctl_in_style(int style, int id);
 /* A window pixel -> the fw x fh game frame under the picture; 0 when it is outside. */
 int  touch_to_frame(const TouchLayout *L, int x, int y, int fw, int fh, int *fx, int *fy);
 
@@ -142,8 +154,12 @@ typedef struct {
     int         keys;                    /* ...TK_* the game is prompting for right now (0: none) */
     int         labels;                  /* ...TL_*: what SWORD / MAGIC do in the prompt that is up */
     int         speed_digit;             /* ...the speed the strip shows, the F9 digit 0..9 */
+    int         mctl;                    /* #154 Modern controls: JUMP is its own input (touch_jump_held), not Up */
+    int         style;                   /* #154 TST_*: TST_MODERN while Modern UI or Modern controls is on */
+    int         speed_strip;             /* #154 the - SPEED n + strip in normal play (Modern UI; off by default) */
+    int         town;                    /* #154 a town (Modern controls: JUMP reads OK there) */
     void       *cache;                   /* SDL: an SDL_Texture * holding the drawn controls, redrawn only */
-    int         cache_sig[16];           /* ...when this signature of what they show changes */
+    int         cache_sig[20];           /* ...when this signature of what they show changes */
     /* #143: what was pressed since the last touch_take().  The game reads the controls once a step (~67-84 ms) and a
      * level read there loses a tap that starts and ends in between; these remember it until the step has seen it. */
     uint8_t     latch_btns;              /* sword / magic bits pressed (the engine's button byte) */
@@ -151,6 +167,7 @@ typedef struct {
     uint8_t     latch_stick;             /* stick directions newly pushed (an edge, not the level) */
     uint8_t     stick_now;               /* ...against the stick's level at its last move */
     int         latch_sword, latch_combo;
+    int         latch_jump;              /* #154: JUMP pressed (Modern controls) */
 } Touch;
 
 /* size_pct / opacity_pct < 0 take the defaults (100 / 50). */
@@ -184,6 +201,13 @@ void touch_set_keys(Touch *t, int keys);
  * SWORD / MAGIC / ENTER outside one (the sage's name box); TL_CLASSIC is the old labels. */
 void touch_set_labels(Touch *t, int style);
 void touch_set_speed(Touch *t, int digit);
+/* #154.  touch_set_controls: Modern controls on / off (JUMP its own input; with Modern UI it also
+ * picks the modern look).  touch_set_speed_strip: the speed strip in normal play under Modern UI
+ * (hidden by default; the menu's Speed buttons row).  touch_set_town: in a town JUMP reads OK
+ * (Modern controls only; main.c turns it into the sword bit, autoatk.h ctl_jump). */
+void touch_set_controls(Touch *t, int on);
+void touch_set_speed_strip(Touch *t, int on);
+void touch_set_town(Touch *t, int on);
 
 /* A finger touched down / moved / lifted at window pixel (x, y).  Ignored while
  * the overlay is hidden in `off`.  In `auto` the first touch shows it. */
@@ -202,6 +226,7 @@ uint8_t touch_dirs(const Touch *t);
 uint8_t touch_buttons(const Touch *t);
 int     touch_sword_held(const Touch *t);            /* SWORD is down: in a cavern main.c makes it the auto-fire (S) */
 int     touch_combo_held(const Touch *t);            /* the COMBO button is down: main.c runs autoatk.h on it */
+int     touch_jump_held(const Touch *t);             /* #154: JUMP is down under Modern controls (0 otherwise: it is Up) */
 int     touch_menu_held(const Touch *t);
 int     touch_turbo_held(const Touch *t);            /* the TURBO button is down */
 int     touch_ctl_down(const Touch *t, int ctl);     /* is a finger on it? */
@@ -209,7 +234,7 @@ int     touch_ctl_down(const Touch *t, int ctl);     /* is a finger on it? */
  * take, so a tap shorter than a step counts once; the take clears that memory.  A hold reads exactly as the level
  * does: the stick's remembered directions only count when the stick is neutral at the take (a flick), so a held
  * stick that wobbles still steers where it points.  `s` NULL only forgets (a dialog / pause took the fingers). */
-typedef struct { uint8_t dirs, buttons; int sword, combo; } TouchSample;
+typedef struct { uint8_t dirs, buttons; int sword, combo, jump; } TouchSample;   /* jump: #154, Modern controls only */
 void    touch_take(Touch *t, TouchSample *s);
 /* The joystick knob position (window pixels), clamped to the ring; the base
  * centre when no finger holds the stick. */

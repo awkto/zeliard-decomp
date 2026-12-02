@@ -256,6 +256,14 @@ The sprite is 3×3 cells but the **solid body is the middle column only**
   `[FF3A]=0`, `[9EF5]=FF` (`7C02`/`7C07`).  Only bit 0 of `[C2]` is the door's: the
   walk-in writes nothing else (`7C75`/`7CB4`).  A door does **not** clear fight.bin's
   locals: `[9F07]` (fixture_anim) and the rest carry over.
+* **Up is one bit for five jobs** (`6343` → `6537` jump_up): a lone Up runs door_check
+  (`7A83`), then the elevator (`8074`), then ladder_mount (`65C5`), then rise (`6545`);
+  the first three return early when they act, and only rise makes a jump.  Up with
+  Left / Right skips all of them (jump_left / jump_right), Up with Down matches no jump
+  case (the combo's upward slash, `6ED6`).  The port's Modern controls (#154,
+  `Game.modern_jump`, off in every trace) split the bit: a separate JUMP input is the
+  original's Up for rise and the jump-walks, and a lone Up runs only the first three
+  (`physics.c` `up_without_jump`); see port/README.md *Modern controls*.
 * **Way in from town** (`[6002]` = `79DC`, town.bin `6FF8`): zeroes the locals
   `9EED..9F2C` (`79E7..79F4`, 0x40 bytes: crouch_release, regen_tick, prev_facing,
   fixture_anim, ...), `[9EF5]`/`[9EFE]`/`[9EFF]` = FF, `7E5B`, the four orb slots FF,

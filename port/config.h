@@ -44,6 +44,7 @@ typedef struct Config {
     int  fix_feather;                   /* #150 fix: the Kioku Feather goes to the last sage, not Muralla: 0/1; -1 = unset (off) */
     int  split_step;                    /* split step (#143: a step in two pictures, scenery first): 0/1; -1 = unset (on in the native builds, #145) */
     int  modern_ui;                     /* Modern UI (#152): 0/1; -1 = unset (on on Android, off elsewhere) */
+    int  modern_controls;               /* Modern controls (#154: JUMP its own button, Xbox-style face buttons): 0/1; -1 = unset (on on Android, off elsewhere) */
     int  legend_hide;                   /* #149 the legend hides what has not been reached: 0/1; -1 = unset (on) */
     int  speed;                         /* the game speed, FF33 1..10 as --speed (F9 digit = 10 - speed); -1 = unset (FF33 4, digit 6, #145) */
     char aspect[CONFIG_STR_MAX];        /* 4:3 / 1:1; "" = unset */
@@ -56,6 +57,7 @@ typedef struct Config {
     int  touch_size;                    /* touch.size, percent of the default; -1 = unset (#54) */
     int  touch_opacity;                 /* touch.opacity, percent; -1 = unset (#54) */
     int  touch_haptics;                 /* touch.haptics: vibrate on a control press (Android), 0/1; -1 = unset (on) (#139) */
+    int  touch_speed_strip;             /* touch.speed_strip: the - SPEED n + strip on screen (Modern UI), 0/1; -1 = unset (hidden) (#154) */
     char orientation[CONFIG_STR_MAX];   /* orientation: portrait / landscape (Android; the phone default is portrait); "" = unset (#139) */
     /* #42 step 2: key remapping.  `key.<action>` and `pad.<action>` are kept in
      * the order they were read; a later line for the same action replaces the
