@@ -52,10 +52,10 @@ keyboard: once for the fight, once for the reward the map hands back afterwards
 ```
 cd port
 make                 # port/zeliard (SDL2 if pkg-config/sdl2-config finds it, else headless) + 17 test binaries
-make test            # physics (221) + combat/AI (256) + town (176) + boss (642) + shop (205)
+make test            # physics (221) + combat/AI (260) + town (176) + boss (642) + shop (205)
                      #   + status (93) + playthrough (207) + audio (412) + cutscene (52)
-                     #   + video (198) + config (199) + sync (144) + mapview (113) + smooth (226)
-                     #   + legend (149) + prompt (62) = 3355 assertions.  Needs no game files:
+                     #   + video (198) + config (216) + sync (144) + mapview (113) + smooth (226)
+                     #   + legend (149) + prompt (62) = 3376 assertions.  Needs no game files:
                      #   every binary skips its data half when zeliard/ is not there.
 make verify          # 235 headless renders diffed against the DOSBox captures in docs/screenshots/,
                      #   plus the gd decoders vs tools/grp2png.py over all 31 intro/ending resources
@@ -426,7 +426,15 @@ talk, pick a shop row; pad A), except in the sage's name box where A is already 
 (`autoatk.c` `ctl_jump`).  The status screen and the shops read the directions as before.
 
 **SWIPE** is the combo (`autoatk.c`): Up+Down held and the sword pulsed, the upward slash without a
-jump or a crouch; the touch SWIPE button and pad Y run it, and key A as before.
+jump or a crouch; the touch SWIPE button and pad Y run it, and key A as before.  **In the air** (#158)
+SWIPE is the **downward thrust** instead: Down + the sword *held*, for as long as SWIPE is held, with
+no pulse and no re-trigger (Left / Right still steer; a held Up is dropped).  The thrust (6E45) reads the
+button's level, so the combo's pulse made it flicker on and off every other frame.  "In the air" is
+`hero_airborne()`, the thrust's own test on state the host already reads after each step: `vstate` not
+on the ground (rising, falling or knocked back), no conveyor, and not on a ladder (climbing keeps the
+combo).  It is host-side only (`swipe_air()`, before `autoatk_step`, in the cavern's live input path),
+so headless runs, `--trace`, `--script` and the scenarios are untouched; with Modern controls off SWIPE
+is the combo in the air too, as before.
 
 **The controller** (Xbox layout; a `pad.<action>` line in `zeliard.ini` still wins over these):
 
@@ -435,7 +443,7 @@ jump or a crouch; the touch SWIPE button and pad Y run it, and key A as before.
 | D-pad / left stick | move; Up enters doors, climbs, rides lifts (never jumps) |
 | A (bottom) | **JUMP**; in a town OK |
 | X (left) | **attack** (the sword) |
-| Y (top) | **SWIPE** (the combo) |
+| Y (top) | **SWIPE** (the combo; in the air the held downward thrust, #158) |
 | B (right) | **magic**; Modern UI's prompts read it as BACK |
 | Start | **the status / inventory screen** (START, the old Enter) |
 | Back / View | **the in-game menu**; Back again (or Start) closes it |
@@ -509,14 +517,14 @@ quits while it is up.  Pages:
 | Audio | Music (F1), Sound effects (F2), Sound device (AdLib / PC speaker / Tandy, *next start*) |
 | Game | Speed 0-9 (the F9 digit, live; left / right step it; saved as `speed=`, #145), Modern UI (#152), Modern controls (#154), and the attack shortcuts |
 | Fixes | opt-in fixes of the original's own bugs and changes to its pacing (#144), all off by default: Feather to last sage (#150), Fast shops & talk (#148), both below |
-| Controls | desktop: every action and its keys, generated from the live binding table (so a `key.*` rebinding shows); mobile: on-screen controls Auto / On / Off, size, opacity, vibrate on press, Speed buttons (the touch − SPEED + strip under Modern UI, off by default, `touch.speed_strip`, #154) |
+| Controls | desktop: every action and its keys, generated from the live binding table (so a `key.*` rebinding shows); mobile: on-screen controls Auto / On / Off, size, height (Lowest .. Highest, `touch.height`, #157), opacity, vibrate on press, Speed buttons (the touch − SPEED + strip under Modern UI, off by default, `touch.speed_strip`, #154) |
 | Map | the M viewer (caverns only) |
 | Legend | the compendium (L, #149, below): Items › · Weapons & shields › · Spells › · Towns › · Bosses › · Enemies › · Hide unreached |
 | Quit | *Quit the game?* — *No, keep playing* first, then *Yes, quit* |
 
 Every row calls the function its hotkey calls, so a change applies at once and is remembered in
 `zeliard.ini` exactly as the hotkey's is (at exit); the menu's own additions are `touch=auto|on|off`
-plus `touch.size` / `touch.opacity` / `touch.haptics` / `touch.speed_strip` / `orientation=portrait|landscape`, `modern_controls`, `fix_feather` and `fast_talk` when changed there, and a video driver or sound device picked for
+plus `touch.size` / `touch.height` / `touch.opacity` / `touch.haptics` / `touch.speed_strip` / `orientation=portrait|landscape`, `modern_controls`, `fix_feather` and `fast_talk` when changed there, and a video driver or sound device picked for
 the next start.  Two layouts, `--menu-layout desktop|mobile` (Android defaults to mobile):
 
 * **desktop**: a compact centred panel, the hotkey next to each row, ◂ value ▸ choices; arrows /
@@ -1149,7 +1157,8 @@ scroll_row 61).  The map header's own start (26,16) is a different entry; use
   from the start, unless a controller is connected) and hides it again when the keyboard or
   a controller is used, or a controller is plugged in (an OSD says so; a touch brings it
   back); `zeliard.ini` takes `touch.size` (percent, 50-200, default 100) and `touch.opacity`
-  (percent, 10-100, default 50).
+  (percent, 10-100, default 50) and `touch.height` (`lowest`, `low`, `middle`, `high`, `highest`
+  or the digit 0-4; default `middle`, #157).
   **Modern UI** (#152; `modern_ui=0|1` in `zeliard.ini`, `--modern-ui` / `--no-modern-ui` /
   `--modern-ui=0|1`, Game → Modern UI in the menu; **on by default on Android**, off elsewhere):
   nothing in normal play needs a keyboard.  The strip loses Z, 1-9, Y and N and shows the game
@@ -1181,6 +1190,17 @@ scroll_row 61).  The map header's own start (26,16) is a different entry; use
   opacity setting.  ESC, ENTER, SAVE, LOAD and SPD are gone (where their jobs went: *Modern
   controls* above).  Under Modern controls JUMP is its own input (`touch_jump_held`, `TouchSample.jump`,
   latched like a tap, #143); under Modern UI alone it stays the original's Up.
+  **Height** (#157, `touch.height`, Controls → **Height**): how high the stick and the face buttons
+  sit, in five steps — **Lowest**, **Low**, **Middle** (the default), **High**, **Highest**
+  (`touch_set_height`, `touch_layout_full`).  Portrait: Lowest is where #154 put the modern
+  diamond, low in the panel and clear of the gesture bar; Highest is just under the strip; Middle
+  is halfway, about 300 px higher than #154's on a 1080x2400 phone (on a 16:9 phone the panel is
+  nearly full already, so the steps are small).  In the classic look Middle is the place it always
+  had, Lowest just above the pill row.  Landscape (beside the picture): Lowest is the bottom of the
+  pillars, as before; the stick and the buttons are lifted together, at most to just under the
+  strip's grid (left) and the pills (right), Middle lifting them half of that.  Over the picture
+  (no pillar room) the height does nothing.  Only the stick and the buttons move, never their size,
+  the system row, the strip or the pills.
   The layout, hit-test, stick sectors and finger state are pure C (no SDL calls);
   `test_touch` unit-tests them (every control's hit, the strip / pill / cluster order,
   multi-finger independence, the stick zones and diagonals, the panel and pillar layouts at
@@ -1188,9 +1208,12 @@ scroll_row 61).  The map header's own start (26,16) is a different entry; use
   once a step, so a tap that starts and ends between two reads still counts once, while a hold
   reads exactly as before, and the Modern UI strip in its modes; #154's modern look at seven window
   sizes: the diamond and its hits, the system row, JUMP's own input and latch, START, the town and
-  dialog labels, the classic layout back byte for byte when both toggles are off), built and run separately from `make test` like
+  dialog labels, the classic layout back byte for byte when both toggles are off; #157's five heights in both
+  looks at seven window sizes: inside the window, off the picture, nothing overlapping, each step
+  higher, Highest under the strip, Lowest clear of the gesture bar, Middle the default), built and run separately from `make test` like
   `test_present`.  `./test_touch --shot DIR frame.ppm` also renders the overlay over a game
-  frame into `DIR/overlay_*.png` (and the Modern UI strip into `DIR/modern_*.png`) with the SDL
+  frame into `DIR/overlay_*.png` (the Modern UI strip into `DIR/modern_*.png`, and every height
+  of both looks, portrait and landscape, into `DIR/height_*.png`) with the SDL
   dummy driver and a software renderer.
 * `prompt.c` / `prompt.h` — Modern UI's answers to the keyboard prompts (#152 step 2, *Modern
   UI and the prompts* above): which `restore.c` / `speed.c` key a pad or touch input stands for,
@@ -1281,7 +1304,7 @@ scroll_row 61).  The map header's own start (26,16) is a different entry; use
   jump on, JUMP jumps and jump-walks exactly as Up did, Up+Down stays the combo, Up still mounts
   and climbs a ladder, MP10's door is entered by Up and jumped through by JUMP, and its elevator
   rides on Up; the jump field does nothing with the switch off).
-* `test_combat.c` — 256 assertions: the eai1 tables, the damage formulas, contact (751F's
+* `test_combat.c` — 260 assertions: the eai1 tables, the damage formulas, contact (751F's
   4-column scan, the feet row under the middle two), the 63-frame death (98FC) and
   knockback, sword kills, EXP, drops, the bat wake window, the frog hop, **the eight
   projectile directions, the 31-shot cap, life/wall death, shot damage and the
@@ -1290,7 +1313,10 @@ scroll_row 61).  The map header's own start (26,16) is a different entry; use
   the sound stub; every eai overlay's A008/A010 tables and a 200-frame run of each
   cavern's AI; the tall (2×4) spawn**; and #126 step 5's `wide ai`: every class of the eight
   overlays plays the same at E 0 and E 17 when it is the same distance from the hero, and acts
-  in the wide ring's extra columns (dormant there at E 0).  It also renders the DOSBox capture's scene
+  in the wide ring's extra columns (dormant there at E 0); #158's SWIPE in the air (a fall with SWIPE held: under
+  Modern controls the down-thrust holds on every airborne frame and starts once, then the combo's
+  upward slash on landing; with the switch off the old combo pulse, which drops the thrust every
+  other frame).  It also renders the DOSBox capture's scene
   for `make verify`.
 * `test_boss.c` — 642 assertions: the `[A002]` block of **all eleven** boss
   overlays against docs/ENEMIES.md §3 (HP, EXP, gold, camera column, knock-left,
@@ -1476,7 +1502,7 @@ scroll_row 61).  The map header's own start (26,16) is a different entry; use
     music, preemption, a score change mid-effect, AX=3 pause, F1, the `FF24` fade) and
     all 65 `SNDJR` effects on their own match those hashes.  When python3 with Unicorn
     is installed (`ZEL_PYTHON=...`) the oracle is also run live from the test.
-* `test_config.c` — 199 assertions over the settings file (#42, the smooth modes #138, the `touch=`, `touch.haptics` and `orientation` keys #139, `split_step` #143, `fix_feather` #150, `fast_talk` #148, `speed` #145, `modern_ui` #152, `modern_controls` and `touch.speed_strip` #154), the attack-shortcut pulse machine, where Modern controls' JUMP goes (`ctl_jump`, #154) and the in-game menu's model, layout and font (#139: navigation, wrapping choices, sliders, disabled rows, the confirm page, the desktop and mobile rows and layouts, hit-testing): the sentinels
+* `test_config.c` — 216 assertions over the settings file (#42, the smooth modes #138, the `touch=`, `touch.haptics` and `orientation` keys #139, `split_step` #143, `fix_feather` #150, `fast_talk` #148, `speed` #145, `modern_ui` #152, `modern_controls` and `touch.speed_strip` #154, `touch.height` #157), the attack-shortcut pulse machine, where Modern controls' JUMP goes (`ctl_jump`, #154), SWIPE in the air (`swipe_air` / `hero_airborne`, #158) and the in-game menu's model, layout and font (#139: navigation, wrapping choices, sliders, disabled rows, the confirm page, the desktop and mobile rows and layouts, hit-testing): the sentinels
   `config_init` leaves, a full `key=value` parse, the lines it ignores (junk, a
   bare `=`, an unknown key, a bad boolean) and the whitespace/CRLF trimming, the
   `on`/`off`/`true`/`no` spellings, a lossless render+parse round trip, the atomic

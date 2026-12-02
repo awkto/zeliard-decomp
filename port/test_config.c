@@ -311,18 +311,42 @@ static void t_ctl_jump(void)
     AutoAtk s; autoatk_reset(&s);
     d = 0; b = 0; autoatk_step(&s, 1, 0, &d, &b);
     ck(d == (DIR_UP | DIR_DOWN) && b == 1, "SWIPE: Up+Down and a sword press on its first frame");
+    /* #158: SWIPE in the air (Modern controls) is Down + the sword held, every frame, no pulse */
+    int all = 1;
+    autoatk_reset(&s);
+    for (int i = 0; i < 12; i++) {
+        d = DIR_LEFT | DIR_UP; b = 0;
+        int c = swipe_air(1, 1, 1, &d, &b);
+        autoatk_step(&s, c, 0, &d, &b);
+        if (c || d != (DIR_LEFT | DIR_DOWN) || b != 1) all = 0;
+    }
+    ck(all, "modern, airborne: SWIPE is Down + sword held on every frame, Left still steers, Up dropped");
+    d = DIR_RIGHT; b = 0;
+    ck(swipe_air(1, 0, 1, &d, &b) == 1 && d == DIR_RIGHT && b == 0, "modern, on the ground: SWIPE stays the combo");
+    d = 0; b = 0;
+    ck(swipe_air(0, 1, 1, &d, &b) == 1 && d == 0 && b == 0, "classic (Modern controls off): SWIPE in the air is still the combo");
+    d = 0; b = 0;
+    ck(swipe_air(1, 1, 0, &d, &b) == 0 && d == 0 && b == 0, "no SWIPE: nothing");
+    {
+        static Game hg; memset(&hg, 0, sizeof hg);
+        ck(!hero_airborne(&hg), "airborne: not on the ground");
+        hg.vstate = V_RISE; ck(hero_airborne(&hg), "airborne: rising");
+        hg.vstate = V_FALL; ck(hero_airborne(&hg), "airborne: falling");
+        hg.on_ladder = 0xFF; ck(!hero_airborne(&hg), "airborne: not on a ladder");
+        hg.on_ladder = 0; hg.conveyor = 1; ck(!hero_airborne(&hg), "airborne: not on a conveyor (the thrust's own test)");
+    }
 }
 
 /* ------------------------------------------------------- the in-game menu (#139) */
 /* A fake front end: a few settings as plain ints, an action log. */
-static struct { int filter, zoom, wide, split, feather, fast, modern, mctl, strip, restored, music, speed, tsize, haptics, quit, saved, load_slot, map_ok, acts; char last[32]; } fh;
+static struct { int filter, zoom, wide, split, feather, fast, modern, mctl, strip, restored, music, speed, tsize, theight, haptics, quit, saved, load_slot, map_ok, acts; char last[32]; } fh;
 static int fh_get(void *c, int id, int arg)
 {
     (void)c; (void)arg;
     switch (id) {
     case MI_FILTER: return fh.filter; case MI_ZOOM: return fh.zoom; case MI_WIDE: return fh.wide; case MI_SPLIT: return fh.split; case MI_FIX_FEATHER: return fh.feather; case MI_FAST_TALK: return fh.fast;
     case MI_MODERN_UI: return fh.modern; case MI_MODERN_CTL: return fh.mctl; case MI_SPEED_STRIP: return fh.strip;
-    case MI_MUSIC: return fh.music; case MI_SPEED: return fh.speed; case MI_TOUCH_SIZE: return fh.tsize; case MI_TOUCH_HAPTICS: return fh.haptics;
+    case MI_MUSIC: return fh.music; case MI_SPEED: return fh.speed; case MI_TOUCH_SIZE: return fh.tsize; case MI_TOUCH_HEIGHT: return fh.theight; case MI_TOUCH_HAPTICS: return fh.haptics;
     default: return 0;
     }
 }
@@ -332,7 +356,7 @@ static void fh_set(void *c, int id, int arg, int v)
     switch (id) {
     case MI_FILTER: fh.filter = v; break; case MI_ZOOM: fh.zoom = v; break; case MI_WIDE: fh.wide = v; break; case MI_SPLIT: fh.split = v; break; case MI_FIX_FEATHER: fh.feather = v; break; case MI_FAST_TALK: fh.fast = v; break;
     case MI_MODERN_UI: fh.modern = v; break; case MI_MODERN_CTL: fh.mctl = v; break; case MI_SPEED_STRIP: fh.strip = v; break;
-    case MI_MUSIC: fh.music = v; break; case MI_SPEED: fh.speed = v; break; case MI_TOUCH_SIZE: fh.tsize = v; break; case MI_TOUCH_HAPTICS: fh.haptics = v; break;
+    case MI_MUSIC: fh.music = v; break; case MI_SPEED: fh.speed = v; break; case MI_TOUCH_SIZE: fh.tsize = v; break; case MI_TOUCH_HEIGHT: fh.theight = v; break; case MI_TOUCH_HAPTICS: fh.haptics = v; break;
     default: break;
     }
 }
@@ -512,10 +536,14 @@ static void t_menu(void)
     menu_init(&mm, MENU_SHOW_MOBILE);
     menu_open(&mm, &FH);
     goto_row(&mm, "Controls"); menu_nav(&mm, &FH, MN_OK);
-    ck(row_of(&mm, "Touch controls") == 0 && row_of(&mm, "Size") == 1 && row_of(&mm, "Opacity") == 2 &&
-       row_of(&mm, "Vibrate on press") == 3 && row_of(&mm, "Speed buttons") == 4 && mm.nrows == 6,
-       "mobile Controls: mode, size, opacity, vibrate, speed buttons (#154), Back");
-    ck(mm.row[4].v == 0 && menu_activate(&mm, &FH, 4) == MR_CHANGED && fh.strip == 1, "Speed buttons: off, a toggle through the host");
+    ck(row_of(&mm, "Touch controls") == 0 && row_of(&mm, "Size") == 1 && row_of(&mm, "Height") == 2 && row_of(&mm, "Opacity") == 3 &&
+       row_of(&mm, "Vibrate on press") == 4 && row_of(&mm, "Speed buttons") == 5 && mm.nrows == 7,
+       "mobile Controls: mode, size, height (#157), opacity, vibrate, speed buttons (#154), Back");
+    ck(mm.row[5].v == 0 && menu_activate(&mm, &FH, 5) == MR_CHANGED && fh.strip == 1, "Speed buttons: off, a toggle through the host");
+    fh.theight = 2; menu_refresh(&mm, &FH); goto_row(&mm, "Height");
+    ck(menu_nav(&mm, &FH, MN_RIGHT) == MR_CHANGED && fh.theight == 3, "Height: Right raises it a step, through the host");
+    fh.theight = 4; menu_refresh(&mm, &FH);
+    ck(menu_nav(&mm, &FH, MN_RIGHT) != MR_CHANGED && fh.theight == 4, "...and stops at Highest (a slider, no wrap)");
     ck(menu_set_value(&mm, &FH, 1, 133) == MR_CHANGED && fh.tsize == 130, "a size drag snaps to the step of 10");
     menu_nav(&mm, &FH, MN_BACK); goto_row(&mm, "Display"); menu_nav(&mm, &FH, MN_OK);
     ck(row_of(&mm, "Fullscreen") < 0, "no Fullscreen row on a phone");
@@ -628,6 +656,14 @@ static void t_menu(void)
     config_render(&c, buf, sizeof buf);
     ck(strstr(buf, "modern_controls=1\n") && strstr(buf, "touch.speed_strip=1\n"), "both are written back");
     { Config z; config_init(&z); config_parse(&z, "modern_controls=0\ntouch.speed_strip=off\n"); ck(z.modern_controls == 0 && z.touch_speed_strip == 0, "...and read again"); }
+    /* #157: touch.height, a named level, unset (Middle) and unwritten until set */
+    ck(c.touch_height == -1 && !strstr(buf, "touch.height"), "touch.height starts unset and is not written");
+    ck(config_set(&c, "touch.height", "high") == 1 && c.touch_height == 3, "touch.height takes a name");
+    ck(config_set(&c, "touch.height", "0") == 1 && c.touch_height == 0, "...or its digit");
+    ck(config_set(&c, "touch.height", "5") == 0 && config_set(&c, "touch.height", "top") == 0 && c.touch_height == 0, "...and refuses anything else");
+    c.touch_height = 4; config_render(&c, buf, sizeof buf);
+    ck(strstr(buf, "touch.height=highest\n") != NULL, "touch.height is written back by name");
+    { Config z; config_init(&z); config_parse(&z, "touch.height=low\n"); ck(z.touch_height == 1, "...and read again"); }
 }
 
 int main(void)

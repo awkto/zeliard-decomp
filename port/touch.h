@@ -74,6 +74,7 @@ typedef struct {
     int panel;                           /* portrait: the controls own the panel below the picture (drawn opaque) */
     int panel_y;                         /* ...which starts here */
     int unit;                            /* the size everything is a multiple of */
+    int height;                          /* #157 TOUCH_HEIGHT_*: how high the stick and the buttons sit */
     int stick_cx, stick_cy, stick_r;     /* the joystick base; its hit zone is larger */
     TouchCtl c[TC_COUNT];
 } TouchLayout;
@@ -82,6 +83,14 @@ typedef struct {
 #define TOUCH_SIZE_MAX 200
 #define TOUCH_OPACITY_MIN 10             /* touch.opacity, percent */
 #define TOUCH_OPACITY_MAX 100
+/* #157 touch.height: how high the stick and the face buttons sit, in five steps.  Portrait: from just
+ * above the bottom (Lowest, where #154 put the Modern diamond; clear of the gesture bar) to just under
+ * the strip (Highest); Middle is the default (for the Modern look halfway, for the classic look the
+ * place they always had).  Landscape, beside the picture: from the bottom of the columns (Lowest) up
+ * to just under the strip's grid / the pills; Middle lifts them half of that.  Over the picture
+ * (no room beside it) the setting does nothing. */
+enum { TOUCH_HEIGHT_LOWEST = 0, TOUCH_HEIGHT_LOW, TOUCH_HEIGHT_MIDDLE, TOUCH_HEIGHT_HIGH, TOUCH_HEIGHT_HIGHEST, TOUCH_HEIGHT_LEVELS };
+#define TOUCH_HEIGHT_DEF TOUCH_HEIGHT_MIDDLE
 
 /* Lay the controls out for a w x h window.  `size_pct` scales every control
  * (100 = default), clamped to the allowed range. */
@@ -95,6 +104,8 @@ void touch_layout(TouchLayout *L, int w, int h, int size_pct);
 void touch_layout_in(TouchLayout *L, int w, int h, int size_pct, int cx, int cy, int cw, int ch);
 /* The same in a given look (TST_*); touch_layout_in is TST_CLASSIC. */
 void touch_layout_style(TouchLayout *L, int w, int h, int size_pct, int cx, int cy, int cw, int ch, int style);
+/* The same at a height (TOUCH_HEIGHT_*, #157); touch_layout_style is TOUCH_HEIGHT_DEF. */
+void touch_layout_full(TouchLayout *L, int w, int h, int size_pct, int cx, int cy, int cw, int ch, int style, int height);
 /* Is control `id` part of this look (TST_MODERN drops ESC, SAVE, LOAD)? */
 int  touch_ctl_in_style(int style, int id);
 /* A window pixel -> the fw x fh game frame under the picture; 0 when it is outside. */
@@ -147,6 +158,7 @@ typedef struct {
     int         mode;                    /* TOUCH_AUTO / ON / OFF */
     int         visible;                 /* shown (and listening) right now */
     int         size, opacity;           /* percent */
+    int         height;                  /* #157 TOUCH_HEIGHT_* */
     int         dialog;                  /* a dialog (F7 restore) owns the screen: relabelled buttons */
     unsigned    presses;                 /* fingers that came down on a control, ever (the host's haptic tick) */
     int         zoom_lit;                /* the Z key shows the zoom is on (drawing only) */
@@ -182,6 +194,11 @@ void touch_set_content(Touch *t, int w, int h, int cx, int cy, int cw, int ch);
 void touch_set_mode(Touch *t, int mode);
 void touch_set_size(Touch *t, int size_pct);
 void touch_set_opacity(Touch *t, int opacity_pct);
+/* #157: the height (TOUCH_HEIGHT_*, clamped), re-laid out at once; touch.height's names, "lowest" ..
+ * "highest" (a digit 0..4 is read too; -1 unknown) */
+void touch_set_height(Touch *t, int level);
+const char *touch_height_name(int level);
+int  touch_height_by_name(const char *s);
 void touch_release(Touch *t);
 /* Dialog mode: Esc/Items/Sword/Magic read CANCEL/OK/PICK/DEL. */
 void touch_set_dialog(Touch *t, int on);

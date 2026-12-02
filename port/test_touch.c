@@ -734,6 +734,105 @@ static void t_controls(void)
     }
 }
 
+/* #157: touch.height, five steps from Lowest to Highest, Middle the default */
+static int lay_ok(const TouchLayout *L)
+{
+    if (!no_overlap(L)) return 0;
+    for (int i = 0; i < TC_COUNT; i++) {
+        const TouchCtl *c = &L->c[i];
+        if (c->w <= 0) continue;
+        if (c->x < 0 || c->y < 0 || c->x + c->w > L->win_w || c->y + c->h > L->win_h) return 0;
+        if (!L->overlay && meets_pic(c, L)) return 0;
+    }
+    return 1;
+}
+static int act_top(const TouchLayout *L)
+{
+    int t = L->c[TC_SWORD].y;
+    static const int A[3] = { TC_MAGIC, TC_COMBO, TC_JUMP };
+    for (int i = 0; i < 3; i++) if (L->c[A[i]].y < t) t = L->c[A[i]].y;
+    return t;
+}
+static int act_bot(const TouchLayout *L)
+{
+    int b = 0;
+    static const int A[4] = { TC_SWORD, TC_MAGIC, TC_COMBO, TC_JUMP };
+    for (int i = 0; i < 4; i++) if (L->c[A[i]].y + L->c[A[i]].h > b) b = L->c[A[i]].y + L->c[A[i]].h;
+    return b;
+}
+static void t_height(void)
+{
+    printf("touch height    ");
+    static const struct { int w, h; } SZ[] = { {1080, 2400}, {390, 844}, {720, 1280}, {1080, 2340}, {2400, 1080}, {844, 390}, {1280, 720} };
+    for (int style = TST_CLASSIC; style <= TST_MODERN; style++)
+    for (unsigned k = 0; k < sizeof SZ / sizeof SZ[0]; k++) {
+        int w = SZ[k].w, h = SZ[k].h, cx, cy, cw, ch;
+        picture(w, h, &cx, &cy, &cw, &ch);
+        TouchLayout L[TOUCH_HEIGHT_LEVELS], def;
+        for (int lv = 0; lv < TOUCH_HEIGHT_LEVELS; lv++) touch_layout_full(&L[lv], w, h, 100, cx, cy, cw, ch, style, lv);
+        touch_layout_style(&def, w, h, 100, cx, cy, cw, ch, style);
+        const char *sn = style == TST_MODERN ? "modern" : "classic";
+        ck(!memcmp(&def, &L[TOUCH_HEIGHT_MIDDLE], sizeof def) && TOUCH_HEIGHT_DEF == TOUCH_HEIGHT_MIDDLE, "%s %dx%d: the default is Middle", sn, w, h);
+        int ok = 1, rising = 1, same = 1;
+        for (int lv = 0; lv < TOUCH_HEIGHT_LEVELS; lv++) {
+            if (!lay_ok(&L[lv]) || L[lv].overlay != L[0].overlay) ok = 0;
+            if (lv && L[lv].stick_cy >= L[lv - 1].stick_cy && !L[0].overlay) rising = 0;
+            if (L[lv].stick_r != L[0].stick_r || L[lv].c[TC_SWORD].w != L[0].c[TC_SWORD].w || L[lv].stick_cx != L[0].stick_cx ||
+                L[lv].c[TC_ZOOM].y != L[0].c[TC_ZOOM].y || L[lv].c[TC_GEAR].y != L[0].c[TC_GEAR].y) same = 0;
+            /* the buttons move with the stick: the same lift on both sides */
+            if (L[lv].stick_cy - L[0].stick_cy != act_top(&L[lv]) - act_top(&L[0])) same = 0;
+        }
+        ck(ok, "%s %dx%d: every height lays out inside the window, off the picture, nothing overlapping", sn, w, h);
+        ck(same, "%s %dx%d: only the stick and the buttons move, together, at their size", sn, w, h);
+        if (L[0].overlay) {
+            ck(L[0].stick_cy == L[4].stick_cy, "%s %dx%d: over the picture the height does nothing", sn, w, h);
+            continue;
+        }
+        ck(rising, "%s %dx%d: each step is higher (%d %d %d %d %d)", sn, w, h, L[0].stick_cy, L[1].stick_cy, L[2].stick_cy, L[3].stick_cy, L[4].stick_cy);
+        const TouchLayout *lo = &L[0], *hi = &L[4];
+        if (lo->portrait) {
+            int strip_bot = lo->c[TC_ZOOM].y + lo->c[TC_ZOOM].h;
+            ck(hi->stick_cy - hi->stick_r > strip_bot && act_top(hi) > strip_bot, "%s %dx%d: Highest stays under the strip (%d > %d)", sn, w, h, act_top(hi), strip_bot);
+            if (style == TST_MODERN) {
+                ck(h - act_bot(lo) >= w * 6 / 100 && h - (lo->stick_cy + lo->stick_r) >= w * 6 / 100, "%s %dx%d: Lowest clear of the gesture bar (%d px)", sn, w, h, h - act_bot(lo));
+                int panel = h - lo->panel_y;   /* a modern phone (2:1 and taller) has room; a 16:9 one is nearly full already */
+                if (h * 10 >= w * 20) ck(lo->stick_cy - L[2].stick_cy >= panel / 10, "%s %dx%d: the default Middle is noticeably higher than #154's (%d px of a %d px panel)", sn, w, h, lo->stick_cy - L[2].stick_cy, panel);
+                ck(L[2].stick_cy * 2 == lo->stick_cy + hi->stick_cy || L[2].stick_cy * 2 == lo->stick_cy + hi->stick_cy - 1 ||
+                   L[2].stick_cy * 2 == lo->stick_cy + hi->stick_cy + 1, "%s %dx%d: Middle is halfway", sn, w, h);
+            } else {
+                ck(act_bot(lo) < lo->c[TC_ESC].y && lo->stick_cy + lo->stick_r < lo->c[TC_ESC].y, "%s %dx%d: Lowest stays above the pill row", sn, w, h);
+            }
+        } else {
+            int m = lo->unit / 2;
+            ck(lo->stick_cy + lo->stick_r == h - m, "%s %dx%d: Lowest is the bottom of the column, as before", sn, w, h);
+            int grid_bot = 0;
+            for (int i = 0; i < TC_NSTRIP; i++) { const TouchCtl *c = &hi->c[i == 0 ? TC_ZOOM : TC_KEY0 + i - 1]; if (c->x < cx && c->y + c->h > grid_bot) grid_bot = c->y + c->h; }
+            ck(hi->stick_cy - hi->stick_r > grid_bot, "%s %dx%d: Highest keeps the stick under the strip's grid", sn, w, h);
+            ck(L[2].stick_cy < lo->stick_cy, "%s %dx%d: Middle lifts them off the bottom (%d px)", sn, w, h, lo->stick_cy - L[2].stick_cy);
+        }
+    }
+    /* the Touch side: Middle out of the box, set live, clamped, kept across a re-layout */
+    Touch t; int cx, cy, cw, ch;
+    touch_init(&t, TOUCH_ON, -1, -1);
+    picture(1080, 2400, &cx, &cy, &cw, &ch);
+    touch_set_content(&t, 1080, 2400, cx, cy, cw, ch);
+    touch_set_controls(&t, 1);
+    ck(t.height == TOUCH_HEIGHT_MIDDLE && t.L.height == TOUCH_HEIGHT_MIDDLE, "touch_init: Middle");
+    int mid = t.L.stick_cy;
+    touch_set_height(&t, TOUCH_HEIGHT_HIGHEST);
+    ck(t.L.stick_cy < mid && t.L.height == TOUCH_HEIGHT_HIGHEST, "touch_set_height re-lays out at once");
+    touch_set_height(&t, 99);
+    ck(t.height == TOUCH_HEIGHT_HIGHEST, "...clamped high");
+    touch_set_height(&t, -5);
+    ck(t.height == TOUCH_HEIGHT_LOWEST && t.L.stick_cy > mid, "...and low");
+    touch_set_dialog(&t, 1); touch_set_size(&t, 120); touch_set_modern(&t, 1);
+    ck(t.L.height == TOUCH_HEIGHT_LOWEST, "...and kept across the other re-layouts");
+    int x, y; centre(&t.L, TC_COMBO, &x, &y);
+    ck(touch_hit(&t.L, x, y) == TC_COMBO && touch_hit(&t.L, t.L.stick_cx, t.L.stick_cy) == TC_STICK, "...where the controls hit where they are drawn");
+    ck(!strcmp(touch_height_name(TOUCH_HEIGHT_MIDDLE), "middle") && touch_height_by_name("highest") == TOUCH_HEIGHT_HIGHEST &&
+       touch_height_by_name("1") == TOUCH_HEIGHT_LOW && touch_height_by_name("top") == -1, "the touch.height names");
+}
+
 static void t_visibility(void)
 {
     printf("auto / on / off ");
@@ -791,6 +890,51 @@ static uint8_t *load_ppm(const char *path, int *w, int *h)
     return p;
 }
 
+/* one overlay shot: returns 1 when the renderer is not there */
+static int one_shot(const char *dir, const uint8_t *rgb, int sw, int sh, const char *name, int w, int h, int modern, int keys, int labels, int mctl, int height)
+{
+        present_set_portrait_top(1);
+        SDL_Surface *surf = SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, SDL_PIXELFORMAT_ARGB8888);
+        SDL_Renderer *ren = SDL_CreateSoftwareRenderer(surf);
+        if (!surf || !ren) { printf("  software renderer unavailable: skipping the shot\n"); return 1; }
+        SDL_Texture *tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGB24, SDL_TEXTUREACCESS_STREAMING, sw, sh);
+        SDL_UpdateTexture(tex, NULL, rgb, sw * 3);
+        SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
+        SDL_RenderClear(ren);
+        present_render(ren, tex, sw, sh, sw, sh * 6 / 5, FILTER_SMOOTH);
+
+        Touch t;
+        touch_init(&t, TOUCH_ON, -1, -1);
+        touch_set_height(&t, height);
+        { int cx, cy, cw, ch; picture(w, h, &cx, &cy, &cw, &ch); touch_set_content(&t, w, h, cx, cy, cw, ch); }
+        touch_set_controls(&t, mctl);
+        touch_set_modern(&t, modern); touch_set_keys(&t, keys);
+        touch_set_dialog(&t, keys == TK_YN || labels == TL_OKBACK); touch_set_labels(&t, labels);
+        int x, y;
+        /* a thumb pushing up-right on the stick, sword held: shows the pressed look */
+        touch_finger_down(&t, 1, t.L.stick_cx, t.L.stick_cy);
+        touch_finger_move(&t, 1, t.L.stick_cx + t.L.stick_r * 3 / 4, t.L.stick_cy - t.L.stick_r * 3 / 4);
+        centre(&t.L, TC_SWORD, &x, &y);
+        touch_finger_down(&t, 2, x, y);
+        touch_draw(&t, ren);
+        SDL_RenderPresent(ren);
+
+        uint8_t *out = malloc((size_t)w * h * 3);
+        SDL_RenderReadPixels(ren, NULL, SDL_PIXELFORMAT_RGB24, out, w * 3);
+        char path[1024];
+        snprintf(path, sizeof path, "%s/%s", dir, name);
+        int rc = png_write_rgb(path, out, w, h);
+        printf("  wrote %s (%dx%d)%s\n", path, w, h, rc ? " FAILED" : "");
+        if (rc) failures++;
+        free(out);
+        touch_shutdown(&t);
+        SDL_DestroyTexture(tex);
+        present_shutdown();
+        SDL_DestroyRenderer(ren);
+        SDL_FreeSurface(surf);
+        return 0;
+}
+
 static int shot(const char *dir, const char *ppm)
 {
     SDL_setenv("SDL_VIDEODRIVER", "dummy", 0);
@@ -817,45 +961,17 @@ static int shot(const char *dir, const char *ppm)
         /* #152 step 2: the prompts' labels and the sage's NEW */
         { "modern_yesno_1080x2400.png", 1080, 2400, 1, TK_YN, TL_YESNO }, { "modern_okback_2400x1080.png", 2400, 1080, 1, TK_DIGITS, TL_OKBACK },
         { "modern_sage_1080x2400.png", 1080, 2400, 1, TK_NEW, TL_PICKBACK }, { "modern_sage_2400x1080.png", 2400, 1080, 1, TK_NEW, TL_PICKBACK } };
-    for (unsigned s = 0; s < sizeof shots / sizeof shots[0]; s++) {
-        int w = shots[s].w, h = shots[s].h;
-        present_set_portrait_top(1);
-        SDL_Surface *surf = SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, SDL_PIXELFORMAT_ARGB8888);
-        SDL_Renderer *ren = SDL_CreateSoftwareRenderer(surf);
-        if (!surf || !ren) { printf("  software renderer unavailable: skipping the shot\n"); return 0; }
-        SDL_Texture *tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGB24, SDL_TEXTUREACCESS_STREAMING, sw, sh);
-        SDL_UpdateTexture(tex, NULL, rgb, sw * 3);
-        SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
-        SDL_RenderClear(ren);
-        present_render(ren, tex, sw, sh, sw, sh * 6 / 5, FILTER_SMOOTH);
-
-        Touch t;
-        touch_init(&t, TOUCH_ON, -1, -1);
-        { int cx, cy, cw, ch; picture(w, h, &cx, &cy, &cw, &ch); touch_set_content(&t, w, h, cx, cy, cw, ch); }
-        touch_set_modern(&t, shots[s].modern); touch_set_keys(&t, shots[s].keys);
-        touch_set_dialog(&t, shots[s].keys == TK_YN || shots[s].labels == TL_OKBACK); touch_set_labels(&t, shots[s].labels);
-        int x, y;
-        /* a thumb pushing up-right on the stick, sword held: shows the pressed look */
-        touch_finger_down(&t, 1, t.L.stick_cx, t.L.stick_cy);
-        touch_finger_move(&t, 1, t.L.stick_cx + t.L.stick_r * 3 / 4, t.L.stick_cy - t.L.stick_r * 3 / 4);
-        centre(&t.L, TC_SWORD, &x, &y);
-        touch_finger_down(&t, 2, x, y);
-        touch_draw(&t, ren);
-        SDL_RenderPresent(ren);
-
-        uint8_t *out = malloc((size_t)w * h * 3);
-        SDL_RenderReadPixels(ren, NULL, SDL_PIXELFORMAT_RGB24, out, w * 3);
-        char path[1024];
-        snprintf(path, sizeof path, "%s/%s", dir, shots[s].name);
-        int rc = png_write_rgb(path, out, w, h);
-        printf("  wrote %s (%dx%d)%s\n", path, w, h, rc ? " FAILED" : "");
-        if (rc) failures++;
-        free(out);
-        SDL_DestroyTexture(tex);
-        present_shutdown();
-        SDL_DestroyRenderer(ren);
-        SDL_FreeSurface(surf);
-    }
+    for (unsigned s = 0; s < sizeof shots / sizeof shots[0]; s++)
+        if (one_shot(dir, rgb, sw, sh, shots[s].name, shots[s].w, shots[s].h, shots[s].modern, shots[s].keys, shots[s].labels, 0, TOUCH_HEIGHT_DEF)) return 0;
+    /* #157: every height, both looks, a phone upright and sideways */
+    static const struct { const char *o; int w, h; } OR[] = { { "portrait", 1080, 2400 }, { "landscape", 2400, 1080 } };
+    for (int look = 0; look < 2; look++)
+        for (unsigned o = 0; o < 2; o++)
+            for (int lv = 0; lv < TOUCH_HEIGHT_LEVELS; lv++) {
+                char name[96];
+                snprintf(name, sizeof name, "height_%s_%s_%d-%s.png", look ? "modern" : "classic", OR[o].o, lv, touch_height_name(lv));
+                if (one_shot(dir, rgb, sw, sh, name, OR[o].w, OR[o].h, look, 0, 0, look, lv)) return 0;   /* modern: Modern UI + controls, Android's defaults */
+            }
     free(rgb);
     SDL_Quit();
     return 0;
@@ -873,6 +989,7 @@ int main(int argc, char **argv)
     t_events();     printf("ok\n");
     t_modern();     printf("ok\n");
     t_controls();   printf("ok\n");
+    t_height();     printf("ok\n");
     t_visibility(); printf("ok\n");
     printf("%d checks, %d failures\n", checks, failures);
     if (argc >= 3 && !strcmp(argv[1], "--shot")) {

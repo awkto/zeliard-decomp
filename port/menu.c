@@ -94,6 +94,7 @@ static const MenuItem p_fixes[] = {
 static const MenuItem p_controls[] = {
     { MK_CHOICE,   MI_TOUCH_MODE,    0, "Touch controls",     0, 0,  2,  1, M, NULL, NULL },
     { MK_SLIDER,   MI_TOUCH_SIZE,    0, "Size",               0, 50, 200, 10, M, NULL, NULL },
+    { MK_SLIDER,   MI_TOUCH_HEIGHT,  0, "Height",             0, 0,  4,  1, M, NULL, NULL },   /* #157: Lowest .. Highest */
     { MK_SLIDER,   MI_TOUCH_OPACITY, 0, "Opacity",            0, 10, 100, 10, M, NULL, NULL },
     { MK_TOGGLE,   MI_TOUCH_HAPTICS, 0, "Vibrate on press",   0, 0,  1,  1, M, NULL, NULL },
     { MK_TOGGLE,   MI_SPEED_STRIP,   0, "Speed buttons",      0, 0,  1,  1, M, NULL, NULL },   /* #154: the - SPEED + strip (Modern UI) */

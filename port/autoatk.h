@@ -55,4 +55,15 @@ void autoatk_reset(AutoAtk *s);
  * The SWIPE button is the combo (autoatk_step's `combo`), the same in every mode. */
 int ctl_jump(int modern, int town, int text_entry, int jump, uint8_t *dirs, uint8_t *btns);
 
+/* #158 Modern controls: SWIPE (the combo: touch SWIPE, pad Y, key A) in the air.  On the ground it stays
+ * the combo pulse; while the hero is airborne it is Down + the sword held, a level, for as long as SWIPE
+ * is: the downward thrust (combat.c sword_input, 6E45), which reads the button's level and must not be
+ * pulsed.  hero_airborne() is that thrust's own test on the state the host can already read (vstate not
+ * on the ground, no conveyor) plus not on a ladder (climbing keeps the combo); it only reads.
+ * swipe_air() returns the combo flag still left for autoatk_step(): 0 when it took SWIPE over.
+ * `modern` 0 (Modern controls off): nothing changes, SWIPE is returned as it came. */
+struct Game;
+int hero_airborne(const struct Game *g);
+int swipe_air(int modern, int airborne, int swipe, uint8_t *dirs, uint8_t *btns);
+
 #endif

@@ -22,6 +22,20 @@ static void set_circle(TouchLayout *L, int id, int cx, int cy, int r, const char
 
 enum { M_OVERLAY, M_BELOW, M_PILLARS };
 
+/* #157: the stick and the buttons' height, TOUCH_HEIGHT_LOWEST .. TOUCH_HEIGHT_HIGHEST.  `lo` is the
+ * lowest centre (the bottom of the room they have, clear of the gesture bar), `hi` the highest (just
+ * under the strip / the pills above), `mi` what Middle gives; the steps between are linear on each side. */
+static int height_pos(int level, int lo, int mi, int hi)
+{
+    if (hi > lo) hi = lo;                              /* no room: they stay where they were */
+    if (mi > lo) mi = lo;
+    if (mi < hi) mi = hi;
+    int half = (TOUCH_HEIGHT_LEVELS - 1) / 2;          /* Middle */
+    level = clampi(level, 0, TOUCH_HEIGHT_LEVELS - 1);
+    if (level <= half) return lo - (lo - mi) * level / half;
+    return mi - (mi - hi) * (level - half) / (TOUCH_HEIGHT_LEVELS - 1 - half);
+}
+
 /* the strip (Z 1..9 Y N) and the pills, in their left-to-right order */
 static const char *const PILL_LABEL[TC_NPILLS] = { "", "ESC", "SAVE", "LOAD", "MAP", "SPD", "ENTER", "FF" };
 static void strip_label(int i, char lb[2])
@@ -128,11 +142,31 @@ static void build_below_modern(TouchLayout *L, int w, int h, int size_pct)
     int room = w - 2 * pad - 2 * nudge;
     while (sr > 8 && ar > 8 && 2 * sr + 2 * gap + DIAMOND_W(ar) > room) { sr = sr * 95 / 100; ar = ar * 95 / 100; }
     int block = 2 * sr > DIAMOND_W(ar) ? 2 * sr : DIAMOND_W(ar);
-    int mid = row_bot - block / 2 - w * 70 / 1000;
-    if (mid - block / 2 < row_top) mid = row_top + block / 2;
+    int lo = row_bot - block / 2 - w * 70 / 1000;      /* Lowest: where #154 put them, low where the thumbs rest */
+    if (lo - block / 2 < row_top) lo = row_top + block / 2;
+    int hi = row_top + block / 2;                      /* Highest: right under the strip */
+    int mid = height_pos(L->height, lo, (lo + hi) / 2, hi);   /* #157 */
     stick_at(L, pad + nudge + sr, mid, sr);
     diamond(L, w - pad - nudge - DIAMOND_W(ar) / 2, mid, ar);
     L->unit = ar;
+}
+
+static void move_ctl(TouchLayout *L, int id, int dy) { L->c[id].y += dy; }
+/* #157, landscape beside the picture: the stick (left column) and the buttons (right column) are laid
+ * out at the bottom (Lowest), then lifted together by the height's share of the room both columns
+ * have: the stick up to `ltop` (under the strip's grid), the buttons up to `rtop` (under the pills). */
+static void lift_pillars(TouchLayout *L, int ltop, int rtop)
+{
+    static const int ACT[4] = { TC_SWORD, TC_MAGIC, TC_COMBO, TC_JUMP };
+    int top = L->c[ACT[0]].y;
+    for (int i = 1; i < 4; i++) if (L->c[ACT[i]].y < top) top = L->c[ACT[i]].y;
+    int room = L->stick_cy - L->stick_r - ltop;
+    if (top - rtop < room) room = top - rtop;
+    if (room <= 0) return;
+    int dy = L->stick_cy - height_pos(L->height, L->stick_cy, L->stick_cy - room / 2, L->stick_cy - room);
+    L->stick_cy -= dy;
+    move_ctl(L, TC_STICK, -dy);
+    for (int i = 0; i < 4; i++) move_ctl(L, ACT[i], -dy);
 }
 
 /* Landscape beside the picture: gear + START over the strip's 4 x 3 grid and the stick in the
@@ -163,6 +197,7 @@ static void build_pillars_modern(TouchLayout *L, int w, int h, int u)
         set_ctl(L, strip_id(i), TSH_RECT, x0 + (i % 4) * (cell + g), y0 + (i / 4) * (cell + g), cell, cell, "");
     int ar = u * 8 / 10;
     diamond(L, L->cx + L->cw + pr / 2, h - m - DIAMOND_D(ar) - ar, ar);
+    lift_pillars(L, y0 + 3 * cell + 2 * g + bg, m + bh + bg);
 }
 
 /* Over the picture (no free space): stick bottom-left, diamond bottom-right, the strip along the
@@ -224,6 +259,8 @@ static void build_below(TouchLayout *L, int w, int h, int size_pct)
     if (mid < row_top + block / 2) mid = row_top + block / 2;
     mid -= nudge;
     if (mid - block / 2 < row_top) mid = row_top + block / 2;
+    /* #157: Middle is where they always were; Lowest just above the pills, Highest just under the strip */
+    mid = height_pos(L->height, row_bot - block / 2, mid, row_top + block / 2);
     stick_at(L, pad + nudge + sr, mid, sr);
     action_cluster(L, w - pad - nudge, mid + block / 2, ar);
     L->unit = ar;
@@ -250,6 +287,7 @@ static void build_pillars(TouchLayout *L, int w, int h, int u)
     stick_at(L, (pl - 2 * sr) / 2 + sr, h - m - sr, sr);
     int ar = u * 8 / 10;
     action_cluster(L, L->cx + L->cw + (pr + CLUSTER_W(ar)) / 2, h - m, ar);
+    lift_pillars(L, m + 3 * (cell + g) - g + bg, m + 4 * (bh + bg));
 }
 
 /* Over the picture (no free space): stick bottom-left, actions bottom-right,
@@ -300,14 +338,20 @@ static int layout_ok(const TouchLayout *L)
 
 static void reset(TouchLayout *L)
 {
-    for (int i = 0; i < TC_COUNT; i++) memset(&L->c[i], 0, sizeof L->c[i]);   /* L->style stays */
+    for (int i = 0; i < TC_COUNT; i++) memset(&L->c[i], 0, sizeof L->c[i]);   /* L->style and L->height stay */
     L->overlay = L->panel = 0; L->panel_y = 0;
 }
 
 void touch_layout_style(TouchLayout *L, int w, int h, int size_pct, int cx, int cy, int cw, int ch, int style)
 {
+    touch_layout_full(L, w, h, size_pct, cx, cy, cw, ch, style, TOUCH_HEIGHT_DEF);
+}
+
+void touch_layout_full(TouchLayout *L, int w, int h, int size_pct, int cx, int cy, int cw, int ch, int style, int height)
+{
     memset(L, 0, sizeof *L);
     L->style = style == TST_MODERN ? TST_MODERN : TST_CLASSIC;
+    L->height = clampi(height, 0, TOUCH_HEIGHT_LEVELS - 1);
     const int mod = L->style == TST_MODERN;
     if (w < 1) w = 1;
     if (h < 1) h = 1;
@@ -414,6 +458,7 @@ void touch_init(Touch *t, int mode, int size_pct, int opacity_pct)
     t->opacity = opacity_pct < 0 ? TOUCH_DEF_OPACITY : clampi(opacity_pct, TOUCH_OPACITY_MIN, TOUCH_OPACITY_MAX);
     t->visible = mode == TOUCH_ON;
     t->speed_digit = 6;
+    t->height = TOUCH_HEIGHT_DEF;
     touch_layout(&t->L, 640, 480, t->size);
 }
 
@@ -496,7 +541,7 @@ static void relabel(Touch *t)
 void touch_resize(Touch *t, int w, int h)
 {
     if (w == t->L.win_w && h == t->L.win_h) return;
-    touch_layout_style(&t->L, w, h, t->size, 0, 0, w, h, t->style);
+    touch_layout_full(&t->L, w, h, t->size, 0, 0, w, h, t->style, t->height);
     relabel(t);
 }
 
@@ -504,7 +549,7 @@ void touch_set_content(Touch *t, int w, int h, int cx, int cy, int cw, int ch)
 {
     const TouchLayout *L = &t->L;
     if (w == L->win_w && h == L->win_h && cx == L->cx && cy == L->cy && cw == L->cw && ch == L->ch) return;
-    touch_layout_style(&t->L, w, h, t->size, cx, cy, cw, ch, t->style);
+    touch_layout_full(&t->L, w, h, t->size, cx, cy, cw, ch, t->style, t->height);
     relabel(t);
 }
 
@@ -514,7 +559,7 @@ void touch_set_dialog(Touch *t, int on)
     if (on == t->dialog) return;
     t->dialog = on;
     const TouchLayout *L = &t->L;
-    touch_layout_style(&t->L, L->win_w, L->win_h, t->size, L->cx, L->cy, L->cw, L->ch, t->style);   /* restores the labels */
+    touch_layout_full(&t->L, L->win_w, L->win_h, t->size, L->cx, L->cy, L->cw, L->ch, t->style, t->height);   /* restores the labels */
     relabel(t);
 }
 
@@ -523,7 +568,7 @@ void touch_set_zoom_lit(Touch *t, int on) { t->zoom_lit = on != 0; }
 static void relayout(Touch *t)                  /* the cells back in place, then regrouped */
 {
     const TouchLayout *L = &t->L;
-    touch_layout_style(&t->L, L->win_w, L->win_h, t->size, L->cx, L->cy, L->cw, L->ch, t->style);
+    touch_layout_full(&t->L, L->win_w, L->win_h, t->size, L->cx, L->cy, L->cw, L->ch, t->style, t->height);
     relabel(t);
 }
 static void restyle(Touch *t) { t->style = (t->modern || t->mctl) ? TST_MODERN : TST_CLASSIC; }
@@ -599,8 +644,24 @@ void touch_set_size(Touch *t, int size_pct)
 {
     t->size = clampi(size_pct, TOUCH_SIZE_MIN, TOUCH_SIZE_MAX);
     const TouchLayout *L = &t->L;
-    touch_layout_style(&t->L, L->win_w, L->win_h, t->size, L->cx, L->cy, L->cw, L->ch, t->style);
+    touch_layout_full(&t->L, L->win_w, L->win_h, t->size, L->cx, L->cy, L->cw, L->ch, t->style, t->height);
     relabel(t);
+}
+void touch_set_height(Touch *t, int level)
+{
+    t->height = clampi(level, 0, TOUCH_HEIGHT_LEVELS - 1);
+    const TouchLayout *L = &t->L;
+    touch_layout_full(&t->L, L->win_w, L->win_h, t->size, L->cx, L->cy, L->cw, L->ch, t->style, t->height);
+    relabel(t);
+}
+static const char *const HEIGHT_NAME[TOUCH_HEIGHT_LEVELS] = { "lowest", "low", "middle", "high", "highest" };
+const char *touch_height_name(int level) { return HEIGHT_NAME[clampi(level, 0, TOUCH_HEIGHT_LEVELS - 1)]; }
+int touch_height_by_name(const char *s)
+{
+    if (!s) return -1;
+    for (int i = 0; i < TOUCH_HEIGHT_LEVELS; i++) if (!strcmp(s, HEIGHT_NAME[i])) return i;
+    if (s[0] >= '0' && s[0] < '0' + TOUCH_HEIGHT_LEVELS && !s[1]) return s[0] - '0';
+    return -1;
 }
 void touch_set_opacity(Touch *t, int opacity_pct) { t->opacity = clampi(opacity_pct, TOUCH_OPACITY_MIN, TOUCH_OPACITY_MAX); }
 const char *touch_mode_name(int mode) { return mode == TOUCH_ON ? "on" : mode == TOUCH_OFF ? "off" : "auto"; }
@@ -978,7 +1039,7 @@ static void signature(const Touch *t, int sig[20])
     int mask = 0, kx, ky;
     for (int i = 0; i < TC_COUNT && i < 31; i++) if (touch_ctl_down(t, i)) mask |= 1 << i;
     touch_knob(t, &kx, &ky);
-    int v[20] = { L->win_w, L->win_h, L->cx, L->cy, L->cw, L->ch, t->size, t->dialog, t->zoom_lit, mask, kx, ky,
+    int v[20] = { L->win_w, L->win_h, L->cx, L->cy, L->cw, L->ch, t->size + 1000 * t->height, t->dialog, t->zoom_lit, mask, kx, ky,
                   L->overlay, L->panel, 10000 * t->labels + 1000 + 100 * t->modern + 10 * t->keys + t->speed_digit,
                   t->mctl, t->style, t->speed_strip, t->town, 0 };   /* [19] stays 0: touch_invalidate */
     memcpy(sig, v, sizeof v);

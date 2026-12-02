@@ -1080,6 +1080,39 @@ static void t_pulse(void)
     CHECK(!strncmp(q, "110110110110110110110110110110", 30), "combo pulsed 1 on / 2 off gives the same swings (%s)", q);
 }
 
+/* #158 Modern controls: SWIPE held through a jump.  In the air the host sends Down + the sword held
+ * (swipe_air), so the downward thrust (6E45) holds on every airborne frame, its latch (and sound) set once; back on the
+ * ground SWIPE is the combo pulse again.  The old combo in the air flickered: its sword pulse made the
+ * thrust drop out every other frame. */
+static void t_swipe_air(void)
+{
+    for (int modern = 1; modern >= 0; modern--) {
+        AutoAtk at; autoatk_reset(&at);
+        start(30, 3, 0);                                      /* high over the floor (row 13): a long fall */
+        G.sword = 1; G.modern_jump = (uint8_t)modern;
+        int air = 0, thrust = 0, sfx = 0, landed_swing = 0;
+        for (int i = 0; i < 24; i++) {
+            uint8_t d = 0, b = 0;
+            int sw = swipe_air(modern, hero_airborne(&G), 1, &d, &b);   /* SWIPE held throughout */
+            autoatk_step(&at, sw, 0, &d, &b);
+            G.jump = 0;
+            uint8_t latch = G.thrust_latch;
+            int was_air = hero_airborne(&G);
+            step(d, b);
+            if (!latch && G.thrust_latch) sfx++;              /* 6E5C: the thrust's sound starts with its latch */
+            if (was_air) { air++; if (G.attacking && G.attack_type == 2) thrust++; }
+            if (!was_air && !hero_airborne(&G) && G.attacking && G.attack_type == 1) landed_swing = 1;
+        }
+        if (modern) {
+            CHECK(air >= 3 && thrust == air, "modern: SWIPE in the air holds the thrust on every airborne frame (%d of %d)", thrust, air);
+            CHECK(sfx == 1, "modern: the thrust starts once, never re-triggered (%d)", sfx);
+            CHECK(landed_swing, "modern: back on the ground SWIPE is the combo's upward slash again");
+        } else {
+            CHECK(air >= 3 && thrust < air, "classic: the combo pulse in the air, unchanged (thrust %d of %d frames)", thrust, air);
+        }
+    }
+}
+
 int main(int argc, char **argv)
 {
     const char *dir = argc > 1 ? argv[1] : "../zeliard";
@@ -1095,7 +1128,7 @@ int main(int argc, char **argv)
         {"sword", t_sword}, {"sword render", t_sword_render}, {"drops", t_drop}, {"items", t_items}, {"bat wake", t_bat_wake}, {"frog hop", t_frog_hop},
         {"shots", t_shots}, {"magic", t_magic}, {"orbs", t_orbs}, {"sound", t_sound},
         {"eai tables", t_overlays}, {"eai run", t_overlay_run}, {"tall spawn", t_tall_spawn}, {"wide ai", t_wide_ai},
-        {"hud", t_hud}, {"pulse", t_pulse},
+        {"hud", t_hud}, {"pulse", t_pulse}, {"swipe air", t_swipe_air},
     };
     for (size_t i = 0; i < sizeof tests / sizeof tests[0]; i++) {
         int before = fails;
