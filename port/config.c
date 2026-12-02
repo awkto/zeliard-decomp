@@ -19,6 +19,7 @@ void config_init(Config *c)
     memset(c, 0, sizeof *c);
     c->scale = c->fullscreen = c->zoom = c->smooth = c->wide = c->music = c->sfx = -1;
     c->split_step = -1;
+    c->speed = c->modern_ui = -1;
     c->speaker = c->volume = -1;
     c->touch_size = c->touch_opacity = c->touch_haptics = -1;
     c->sync = -1;
@@ -81,6 +82,8 @@ int config_set(Config *c, const char *key, const char *val)
     if (!strcmp(key, "smooth"))         { int v; if (!parse_int(val, &v)) { if (!parse_bool(val, &v)) return 0; } else if (v < 0 || v > 3) return 0; c->smooth = v; return 1; }   /* a mode 0..3 (smooth.h SMOOTH_*: off, camera, full, soft), or on (= camera) / off */
     if (!strcmp(key, "wide"))           { int v; if (!parse_bool(val, &v)) return 0; c->wide = v; return 1; }
     if (!strcmp(key, "split_step"))     { int v; if (!parse_bool(val, &v)) return 0; c->split_step = v; return 1; }
+    if (!strcmp(key, "modern_ui"))      { int v; if (!parse_bool(val, &v)) return 0; c->modern_ui = v; return 1; }
+    if (!strcmp(key, "speed"))          { int v; if (!parse_int(val, &v) || v < 1 || v > 10) return 0; c->speed = v; return 1; }   /* FF33, as --speed (#145) */
     if (!strcmp(key, "video"))          { copy_str(c->video, sizeof c->video, val); return 1; }
     if (!strcmp(key, "filter"))         { copy_str(c->filter, sizeof c->filter, val); return 1; }
     if (!strcmp(key, "aspect"))         { copy_str(c->aspect, sizeof c->aspect, val); return 1; }
@@ -142,6 +145,8 @@ void config_render(const Config *c, char *out, size_t n)
     if (c->smooth >= 0) EMIT("smooth=%d\n", c->smooth);
     if (c->wide >= 0) EMIT("wide=%d\n", c->wide);
     if (c->split_step >= 0) EMIT("split_step=%d\n", c->split_step);
+    if (c->modern_ui >= 0) EMIT("modern_ui=%d\n", c->modern_ui);
+    if (c->speed >= 1)  EMIT("speed=%d\n", c->speed);
     if (c->video[0])    EMIT("video=%s\n", c->video);
     if (c->filter[0])   EMIT("filter=%s\n", c->filter);
     if (c->aspect[0])   EMIT("aspect=%s\n", c->aspect);

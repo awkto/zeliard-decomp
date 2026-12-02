@@ -49,7 +49,7 @@ static void t_layout(void)
         touch_layout(&L, SIZES[s][0], SIZES[s][1], 100);
         ck(L.portrait == (s == 1), "%dx%d portrait flag", L.win_w, L.win_h);
         int inside = 1;
-        for (int i = 0; i < TC_COUNT; i++) {
+        for (int i = 0; i < TC_SPDDN; i++) {   /* the laid-out controls; - SPEED + are regrouped cells (t_modern) */
             const TouchCtl *c = &L.c[i];
             if (c->x < 0 || c->y < 0 || c->x + c->w > L.win_w || c->y + c->h > L.win_h || c->w <= 0) inside = 0;
         }
@@ -60,8 +60,8 @@ static void t_layout(void)
         ck(L.c[TC_KEY0].y < L.win_h / 4, "%dx%d: digit row on top", L.win_w, L.win_h);
         /* no two controls overlap (bounding boxes; the stick's drawn ring counts) */
         int clash = 0;
-        for (int i = 0; i < TC_COUNT; i++)
-            for (int j = i + 1; j < TC_COUNT; j++) {
+        for (int i = 0; i < TC_SPDDN; i++)
+            for (int j = i + 1; j < TC_SPDDN; j++) {
                 const TouchCtl *a = &L.c[i], *b = &L.c[j];
                 if (a->x < b->x + b->w && b->x < a->x + a->w && a->y < b->y + b->h && b->y < a->y + a->h) clash++;
             }
@@ -120,12 +120,12 @@ static void t_layout_in(void)
         touch_layout_in(&L, S[s].w, S[s].h, 100, cx, cy, cw, ch);
         touch_layout(&nom, S[s].w, S[s].h, 100);
         int inside = 1, hits = 0, clash = 0, over = 0;
-        for (int i = 0; i < TC_COUNT; i++) {
+        for (int i = 0; i < TC_SPDDN; i++) {
             const TouchCtl *c = &L.c[i];
             if (c->x < 0 || c->y < 0 || c->x + c->w > L.win_w || c->y + c->h > L.win_h || c->w <= 0) inside = 0;
             hits += meets_pic(c, &L);
             over += c->over;
-            for (int j = i + 1; j < TC_COUNT; j++) {
+            for (int j = i + 1; j < TC_SPDDN; j++) {
                 const TouchCtl *b = &L.c[j];
                 if (c->x < b->x + b->w && b->x < c->x + c->w && c->y < b->y + b->h && b->y < c->y + c->h) clash++;
             }
@@ -204,7 +204,7 @@ static void t_hit(void)
         TouchLayout L;
         touch_layout(&L, SIZES[s][0], SIZES[s][1], 100);
         int all = 1;
-        for (int i = 0; i < TC_COUNT; i++) {
+        for (int i = 0; i < TC_SPDDN; i++) {
             int x, y;
             centre(&L, i, &x, &y);
             if (touch_hit(&L, x, y) != i) { all = 0; printf("\n  %dx%d control %d centre hit %d", L.win_w, L.win_h, i, touch_hit(&L, x, y)); }
@@ -517,6 +517,87 @@ static void t_events(void)
     while (touch_next_event(&t, &e)) { }
 }
 
+/* Modern UI (#152, #145): no Z / digits / Y N in play, the speed's - SPEED + instead, the keys a
+ * prompt reads only while it reads them, the SPD pill as ZOOM; off is the strip as it was */
+static int tap(Touch *t, int id, TouchEvent *e)
+{
+    int x, y;
+    centre(&t->L, id, &x, &y);
+    touch_finger_down(t, 40, x, y); touch_finger_up(t, 40);
+    return touch_next_event(t, e) ? e->kind : TEV_NONE;
+}
+static int strip_cells_shown(const TouchLayout *L)
+{
+    int n = L->c[TC_ZOOM].w > 0;
+    for (int i = 0; i < TC_NKEYS; i++) n += L->c[TC_KEY0 + i].w > 0;
+    return n;
+}
+static int no_overlap(const TouchLayout *L)
+{
+    for (int i = 0; i < TC_COUNT; i++)
+        for (int j = i + 1; j < TC_COUNT; j++) {
+            const TouchCtl *a = &L->c[i], *b = &L->c[j];
+            if (a->w > 0 && b->w > 0 && a->x < b->x + b->w && b->x < a->x + a->w && a->y < b->y + b->h && b->y < a->y + a->h) return 0;
+        }
+    return 1;
+}
+static void t_modern(void)
+{
+    printf("modern UI strip ");
+    Touch t;
+    TouchEvent e;
+    int cx, cy, cw, ch;
+    touch_init(&t, TOUCH_ON, -1, -1);
+    picture(1080, 2400, &cx, &cy, &cw, &ch);
+    touch_set_content(&t, 1080, 2400, cx, cy, cw, ch);
+    const TouchLayout *L = &t.L;
+    ck(!t.modern && strip_cells_shown(L) == TC_NSTRIP && L->c[TC_SPDDN].w == 0 && !strcmp(L->c[TC_SPEED].label, "SPD"),
+       "off by default: Z 1..9 Y N, no - / +, the SPD pill");
+    int z0 = L->c[TC_ZOOM].x, zy = L->c[TC_ZOOM].y, nr = L->c[TC_KEY0 + 10].x + L->c[TC_KEY0 + 10].w;
+    touch_set_modern(&t, 1);
+    touch_set_speed(&t, 6);
+    ck(strip_cells_shown(L) == 0, "on: no Z, digits or Y / N in play");
+    ck(L->c[TC_SPDDN].w > 0 && L->c[TC_SPDDN].x == z0 && L->c[TC_SPDDN].y == zy && L->c[TC_SPDVAL].x > L->c[TC_SPDDN].x &&
+       L->c[TC_SPDUP].x > L->c[TC_SPDVAL].x && L->c[TC_SPDUP].x + L->c[TC_SPDUP].w == nr,
+       "on: - SPEED + across the strip's whole row, in that order");
+    ck(!strcmp(L->c[TC_SPDDN].label, "-") && !strcmp(L->c[TC_SPDUP].label, "+") && !strcmp(L->c[TC_SPDVAL].label, "SPEED 6"),
+       "the labels: -, SPEED 6, + (%s)", L->c[TC_SPDVAL].label);
+    touch_set_speed(&t, 9);
+    ck(!strcmp(L->c[TC_SPDVAL].label, "SPEED 9"), "the readout follows the speed");
+    ck(no_overlap(L), "on: nothing overlaps");
+    ck(tap(&t, TC_SPDDN, &e) == TEV_SPEED_DN && tap(&t, TC_SPDUP, &e) == TEV_SPEED_UP, "- and + send the speed steps");
+    ck(tap(&t, TC_SPDVAL, &e) == TEV_NONE, "the readout is not a button (no F9 dialog)");
+    ck(!strcmp(L->c[TC_SPEED].label, "ZOOM") && tap(&t, TC_SPEED, &e) == TEV_ZOOM, "the SPD pill is ZOOM");
+    /* a prompt for Y / N: two big keys, nothing else */
+    touch_set_keys(&t, TK_YN);
+    ck(strip_cells_shown(L) == 2 && L->c[TC_SPDDN].w == 0 && L->c[TC_KEY0 + 9].x == z0 && L->c[TC_KEY0 + 10].x + L->c[TC_KEY0 + 10].w == nr &&
+       L->c[TC_KEY0 + 9].w > 3 * L->c[TC_KEY0 + 9].h, "Y / N alone: two keys over the whole strip, no speed");
+    ck(tap(&t, TC_KEY0 + 9, &e) == TEV_CHAR && e.ch == 'Y' && tap(&t, TC_KEY0 + 10, &e) == TEV_CHAR && e.ch == 'N', "...that type Y and N");
+    touch_set_keys(&t, TK_DIGITS);
+    ck(strip_cells_shown(L) == 9 && L->c[TC_ZOOM].w == 0 && L->c[TC_KEY0 + 9].w == 0, "a digit prompt: 1..9 only");
+    ck(tap(&t, TC_KEY0 + 4, &e) == TEV_CHAR && e.ch == '5', "...that type");
+    touch_set_keys(&t, TK_DIGITS | TK_YN);
+    ck(strip_cells_shown(L) == 11 && L->c[TC_ZOOM].w == 0 && !strcmp(L->c[TC_KEY0 + 10].label, "N"), "a name box: 1..9 Y N, no Z");
+    ck(no_overlap(L), "...nothing overlaps");
+    touch_set_keys(&t, 0);
+    touch_set_dialog(&t, 1);
+    ck(strip_cells_shown(L) == 0 && L->c[TC_SPDDN].w == 0, "a dialog that reads no keys: an empty strip");
+    touch_set_dialog(&t, 0);
+    ck(L->c[TC_SPDVAL].w > 0, "...and the speed back after it");
+    /* landscape: the 4 x 3 grid in the left column */
+    picture(2400, 1080, &cx, &cy, &cw, &ch);
+    touch_set_content(&t, 2400, 1080, cx, cy, cw, ch);
+    ck(L->c[TC_SPDVAL].w > 0 && L->c[TC_SPDVAL].y < L->c[TC_SPDDN].y && L->c[TC_SPDDN].y == L->c[TC_SPDUP].y &&
+       L->c[TC_SPDDN].x < L->c[TC_SPDUP].x && L->c[TC_SPDUP].x + L->c[TC_SPDUP].w <= cx && no_overlap(L),
+       "20:9: the speed on the grid's first row, - and + on the second, in the left column");
+    touch_set_keys(&t, TK_YN);
+    ck(L->c[TC_KEY0 + 9].y < L->c[TC_KEY0 + 10].y && L->c[TC_KEY0 + 10].x + L->c[TC_KEY0 + 10].w <= cx, "20:9: Y over N");
+    touch_set_keys(&t, 0);
+    touch_set_modern(&t, 0);
+    ck(strip_cells_shown(L) == TC_NSTRIP && L->c[TC_SPDVAL].w == 0 && !strcmp(L->c[TC_SPEED].label, "SPD") && tap(&t, TC_SPEED, &e) == TEV_SPEED,
+       "off again: the strip and SPD as they were");
+}
+
 static void t_visibility(void)
 {
     printf("auto / on / off ");
@@ -588,11 +669,15 @@ static int shot(const char *dir, const char *ppm)
             p[0] = (uint8_t)(x * 255 / sw); p[1] = (uint8_t)(y * 255 / sh); p[2] = 120;
         }
     }
-    static const struct { const char *name; int w, h; } shots[] = {
-        { "overlay_landscape_16x9.png", 1280, 720 }, { "overlay_landscape_20x9.png", 1200, 540 },
-        { "overlay_portrait.png", 390, 844 }, { "overlay_tablet_4x3.png", 1024, 768 },
-        { "overlay_phone_sideways.png", 844, 390 },
-        { "overlay_phone_1080x2400.png", 1080, 2400 }, { "overlay_phone_2400x1080.png", 2400, 1080 } };
+    static const struct { const char *name; int w, h, modern, keys; } shots[] = {
+        { "overlay_landscape_16x9.png", 1280, 720, 0, 0 }, { "overlay_landscape_20x9.png", 1200, 540, 0, 0 },
+        { "overlay_portrait.png", 390, 844, 0, 0 }, { "overlay_tablet_4x3.png", 1024, 768, 0, 0 },
+        { "overlay_phone_sideways.png", 844, 390, 0, 0 },
+        { "overlay_phone_1080x2400.png", 1080, 2400, 0, 0 }, { "overlay_phone_2400x1080.png", 2400, 1080, 0, 0 },
+        /* Modern UI (#145): the speed strip, a Y / N prompt, a name box */
+        { "modern_phone_1080x2400.png", 1080, 2400, 1, 0 }, { "modern_phone_2400x1080.png", 2400, 1080, 1, 0 },
+        { "modern_yn_1080x2400.png", 1080, 2400, 1, TK_YN }, { "modern_yn_2400x1080.png", 2400, 1080, 1, TK_YN },
+        { "modern_name_1080x2400.png", 1080, 2400, 1, TK_DIGITS | TK_YN }, { "modern_portrait.png", 390, 844, 1, 0 } };
     for (unsigned s = 0; s < sizeof shots / sizeof shots[0]; s++) {
         int w = shots[s].w, h = shots[s].h;
         present_set_portrait_top(1);
@@ -608,6 +693,7 @@ static int shot(const char *dir, const char *ppm)
         Touch t;
         touch_init(&t, TOUCH_ON, -1, -1);
         { int cx, cy, cw, ch; picture(w, h, &cx, &cy, &cw, &ch); touch_set_content(&t, w, h, cx, cy, cw, ch); }
+        touch_set_modern(&t, shots[s].modern); touch_set_keys(&t, shots[s].keys); touch_set_dialog(&t, shots[s].keys == TK_YN);
         int x, y;
         /* a thumb pushing up-right on the stick, sword held: shows the pressed look */
         touch_finger_down(&t, 1, t.L.stick_cx, t.L.stick_cy);
@@ -645,6 +731,7 @@ int main(int argc, char **argv)
     t_fingers();    printf("ok\n");
     t_latch();      printf("ok\n");
     t_events();     printf("ok\n");
+    t_modern();     printf("ok\n");
     t_visibility(); printf("ok\n");
     printf("%d checks, %d failures\n", checks, failures);
     if (argc >= 3 && !strcmp(argv[1], "--shot")) {

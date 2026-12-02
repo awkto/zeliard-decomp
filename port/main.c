@@ -204,6 +204,7 @@ typedef struct {
      * on screen now, sm_live is set while the current step is still sliding and frame_wait should
      * keep presenting, sm_gap_ms the least time between two such presents (the display period) */
     int smooth, sm_live;
+    int modern_ui;                      /* #152 Modern UI: no keyboard needed in play (the touch strip, the speed's - / +, #145) */
     int split;                          /* #143 split step (opt-in, presentation only): a step in two pictures, see split_out */
     /* #126 the wide (16:10) cavern view, opt-in, presentation only: `wide` is the setting (W), wfb the
      * 384x200 (up to 592x280 at the zoom-out levels) screen it is composed in (render_frame_view + the HUD
@@ -1114,6 +1115,18 @@ static void split_set(App *a, int on)
 }
 #endif
 
+#ifdef ZEL_MENU
+/* #152 Modern UI (the Game page's row; --modern-ui, modern_ui= in the config): presentation and input only, live */
+static void modern_ui_set(App *a, int on)
+{
+    a->modern_ui = on != 0;
+    a->menu.m.show = (a->menu.m.show & ~MENU_SHOW_MODERN) | (a->modern_ui ? MENU_SHOW_MODERN : 0);
+    fprintf(stderr, "[ui] modern UI: %s\n", a->modern_ui ? "on" : "off");
+    statekeys_osd(&a->sk, "MODERN UI: %s", a->modern_ui ? "ON" : "OFF");
+    PREFS_CHANGED(a);
+}
+#endif
+
 /* F1 / F2 (STICK's own hotkeys): music and sound effects on / off */
 static void music_set(App *a, int on) { music_on = on != 0; audio_music_enable(music_on); PREFS_CHANGED(a); }
 static void sfx_set(App *a, int on)   { sfx_on = on != 0; audio_sfx_enable(sfx_on); PREFS_CHANGED(a); }
@@ -1146,6 +1159,29 @@ static void present_hold(App *a, int dump)
     present_out(a, a->pf_w, a->pf_h, dump);
     a->zoomable = z;
 }
+#ifdef HAVE_SDL
+static void speed_step(App *a, int dir);       /* #145: the touch strip's - / + */
+#endif
+/* Modern UI (#152): what the game is prompting for right now, so the touch strip shows those keys and
+ * nothing else.  The original's prompts that read Y / N or digits, and where they live:
+ *   - F7 "Restore Game / Sure?(Y/N)"     restore.c restore_key RS_CONFIRM (kernel [11E], STICK 092D): Y / N
+ *   - F7 "Input name:" box               restore.c restore_key RS_PICK RK_CHAR (town.bin 7935): letters, digits
+ *   - F9 "Speed change / Select 0-9:"    speed.c speed_key SP_DIGIT (kernel [114], read_digit 085E): a digit
+ *   - the sage's save "Input name:"      shop.c kenj_name_edit (kenjpro A559, FF29 = Town.last_ascii): letters, digits
+ * The shops' Yes / No questions (shop.c 74D3) are lists (stick + sword), and the sync dialog
+ * (syncdlg.c) takes Up / Down / Enter: neither reads a key.  A picker for F7 and the gamepad's
+ * Y / N plug in here (and in the TEV_CHAR / rest_q paths) without touching the strip. */
+#ifdef HAVE_SDL
+static int touch_prompt_keys(const App *a)
+{
+    int k = 0;
+    if (a->rest.state == RS_CONFIRM) k |= TK_YN;
+    if (a->rest.state == RS_PICK) k |= TK_DIGITS | TK_YN;
+    if (a->spd.state == SP_DIGIT) k |= TK_DIGITS;
+    if (shop_text_entry) k |= TK_DIGITS | TK_YN;
+    return k;
+}
+#endif
 static void present_out(App *a, int sw, int sh, int dump)
 {
     int dw = sw, dh = sh;
@@ -1170,6 +1206,10 @@ static void present_out(App *a, int sw, int sh, int dump)
         present_set_portrait_top(touch_visible(&a->touch));
         present_set_zoom(zoomed);
         touch_set_dialog(&a->touch, a->rest.state || a->spd.state || a->sync_dlg);
+        /* Modern UI (#152, #145): the strip's digits and Y / N only while the game prompts for them, else - SPEED + */
+        touch_set_modern(&a->touch, a->modern_ui);
+        touch_set_keys(&a->touch, touch_prompt_keys(a));
+        touch_set_speed(&a->touch, SPEED_DIGIT(a->speed));
         touch_set_zoom_lit(&a->touch, a->zoom != ZOOM_NORMAL);
     }
     if (present_render(a->ren, a->tex, sw, sh, dw, dh, a->filter) != 0)
@@ -1298,11 +1338,12 @@ static int mh_get(void *ctx, int id, int arg)
     case MI_WIDE:          return a->wide;
     case MI_SMOOTH:        return a->smooth;
     case MI_SPLIT:         return a->split;
+    case MI_MODERN_UI:     return a->modern_ui;
     case MI_FULLSCREEN:    return a->fullscreen;
     case MI_MUSIC:         return music_on;
     case MI_SFX:           return sfx_on;
     case MI_AUDIO_DEV:     return a->audio_next >= 0 ? a->audio_next : a->audio_cur;
-    case MI_SPEED:         return 10 - a->speed;              /* the F9 digit: 9 fastest (FF33 1), 0 slowest (FF33 10) */
+    case MI_SPEED:         return SPEED_DIGIT(a->speed);             /* the F9 digit: 9 fastest (FF33 1), 0 slowest (FF33 10) */
     case MI_TOUCH_MODE:    return a->touch.mode;
     case MI_TOUCH_SIZE:    return a->touch.size;
     case MI_TOUCH_OPACITY: return a->touch.opacity;
@@ -1322,6 +1363,7 @@ static void mh_set(void *ctx, int id, int arg, int v)
     case MI_WIDE:       if ((v != 0) != (a->wide != 0)) wide_toggle(a); break;
     case MI_SMOOTH:     smooth_set(a, v); break;
     case MI_SPLIT:      split_set(a, v); break;
+    case MI_MODERN_UI:  modern_ui_set(a, v); break;
     case MI_FULLSCREEN: if ((v != 0) != (a->fullscreen != 0)) toggle_fullscreen(a); break;
     case MI_ASPECT:     aspect_set(a, v); break;
     case MI_VIDEO:      a->video_next = v == a->video ? -1 : v;            /* the driver is chosen at start-up */
@@ -1366,7 +1408,7 @@ static void mh_text(void *ctx, int id, int arg, int v, char *out, size_t n)
     case MI_ZOOM:       snprintf(out, n, "%s", menu_wide_zoom(a) ? MENU_ZOOM_WIDE[v & 3] : v ? "Cropped" : "Off"); break;
     case MI_SMOOTH:     snprintf(out, n, "%s", MENU_SMOOTH[v & 3]); break;
     case MI_AUDIO_DEV:  snprintf(out, n, "%s%s", v >= 0 && v < 3 ? MENU_AUDIO[v] : "?", v != a->audio_cur ? " (next start)" : ""); break;
-    case MI_SPEED:      snprintf(out, n, "%d%s", v, v == 10 - SPEED_DEFAULT ? " (default)" : ""); break;
+    case MI_SPEED:      snprintf(out, n, "%d%s", v, v == SPEED_DIGIT(SPEED_PLAYER_DEFAULT) ? " (default)" : ""); break;
     case MI_TOUCH_MODE: snprintf(out, n, "%s", MENU_TOUCH[v >= 0 && v < 3 ? v : 0]); break;
     case MI_TOUCH_SIZE: case MI_TOUCH_OPACITY: snprintf(out, n, "%d%%", v); break;
     case MI_ORIENTATION: snprintf(out, n, "%s", v ? "Landscape" : "Portrait"); break;
@@ -1444,7 +1486,11 @@ static void menu_setup(App *a)
 static void menu_toggle(App *a)
 {
     if (a->paused) { menu_ui_hide(&a->menu); a->paused = 0; }
-    else { a->paused = 1; touch_release(&a->touch); menu_ui_show(&a->menu, &a->menu_host); }
+    else {
+        a->paused = 1; touch_release(&a->touch);
+        a->menu.m.show = (a->menu.m.show & ~MENU_SHOW_MODERN) | (a->modern_ui ? MENU_SHOW_MODERN : 0);   /* #152: Modern UI's rows */
+        menu_ui_show(&a->menu, &a->menu_host);
+    }
     title_apply(a);
 }
 
@@ -1654,6 +1700,8 @@ static void pump_events(App *a, Game *g)
         case TEV_MENU:  if (a->mv_open) mv_close(a); if (!a->paused) a->esc_edge = 1; break;   /* the gear: Back's menu (a cutscene: skip, as Esc) */
         case TEV_MAP:   mv_toggle(a, g); break;
         case TEV_SPEED: if (g) a->speed_req = 1; break;
+        case TEV_SPEED_DN: speed_step(a, -1); break;
+        case TEV_SPEED_UP: speed_step(a, +1); break;
         case TEV_ZOOM:  zoom_key(a); break;
         case TEV_ITEMS: if (a->paused) resume_now(a); break;
         case TEV_QSAVE: if (g) { statekeys_request(&a->sk, &a->sh, STATE_REQ_SAVE, -1); } break;
@@ -2086,7 +2134,8 @@ static void usage(void)
         "              letters U D L R, X (sword), M (magic), E (Enter = status screen) and\n"
         "              K (the LEVEL/EXP chord), 'C types one key (A-Z, 0-9, '< Backspace),\n"
         "              separated by spaces/commas\n"
-        "  --speed N   FF33 speed (frame = 4*N ticks; default 5 = 84.5 ms)\n"
+        "  --speed N   FF33 speed (frame = 4*N ticks; F9 digit = 10 - N).  A window starts at speed= in the config,\n"
+        "              else 4 (digit 6, 67.6 ms); headless runs (--trace, --script, --screenshot) at the loader's 5 (84.5 ms)\n"
         "  --scale N   window scale (default 3)\n"
         "  --aspect A  4:3 (default: the shape the driver's monitor had) or 1:1\n"
         "  --filter F  display filter: integer, sharp (sharp-bilinear, default), smooth, scanlines,\n"
@@ -2108,7 +2157,11 @@ static void usage(void)
         "  --smooth=N    smooth scrolling mode: 0 off, 1 camera (each move slides over its own step), 2 full (enemies, shots and NPCs\n"
         "                also glide at their own pace), 3 soft (everything eases onto its cell early in the step); T cycles them\n"
         "  --split-step  show each cavern / town step in two pictures a display refresh apart, the scenery first and the\n"
-        "                sprites with the second, as the DOSBox builds do (presentation only; split_step= in the config)\n"
+        "                sprites with the second, as the DOSBox builds do (presentation only; split_step= in the config;\n"
+        "                on by default in the native builds: --no-split-step or --split-step=0 turns it off)\n"
+        "  --modern-ui[=0|1], --no-modern-ui  Modern UI: nothing in play needs a keyboard; the touch strip is the\n"
+        "                speed's - / + (digits and Y / N only while the game asks for them) and the SPD pill is ZOOM\n"
+        "                (on by default on Android, off elsewhere; modern_ui= in the config)\n"
         "  --video M   render through one of the five original drivers:\n"
         "              mcga (default) cga cga2 ega hgc tandy — the RESOURCE.CFG\n"
         "              `videoDrv` set, at each driver's own screen size\n"
@@ -2370,6 +2423,17 @@ static void speed_apply(App *a, int ff33)
     a->frame_ms = SPEED_FRAME_MS(ff33);
     fprintf(stderr, "[speed] FF33 = %d (%.1f ms per frame)\n", ff33, a->frame_ms);
 }
+
+#ifdef HAVE_SDL
+/* #145: the touch strip's - / + (one F9 digit slower / faster, 0..9), live, with the digit on screen */
+static void speed_step(App *a, int dir)
+{
+    int d = SPEED_DIGIT(a->speed) + dir;
+    if (d < 0 || d > 9) return;
+    speed_apply(a, 10 - d);
+    statekeys_osd(&a->sk, "SPEED %d", d);
+}
+#endif
 
 static void speed_modal(App *a, Game *g, Town *t)
 {
@@ -3460,6 +3524,8 @@ static void config_capture(Config *c, const App *a, const char *dir, int backend
     c->smooth = a->smooth;
     c->wide = a->wide;
     c->split_step = a->split;
+    c->modern_ui = a->modern_ui;        /* #152 */
+    c->speed = a->speed;                /* #145: F9, the menu's Speed row and the touch strip's - / + */
     snprintf(c->video, sizeof c->video, "%s", video_mode_name(a->video_next >= 0 ? a->video_next : a->video));   /* #139: a menu pick is for the next start */
     snprintf(c->filter, sizeof c->filter, "%s", present_filter_name(a->filter));
     snprintf(c->aspect, sizeof c->aspect, "%s", a->square ? "1:1" : "4:3");
@@ -3527,6 +3593,7 @@ int main(int argc, char **argv)
     a.frame_ms = FRAME_MS_DEFAULT; a.speed = SPEED_DEFAULT; a.scale = 3; a.video = VID_MCGA; a.ring_dbg = -1;
     a.video_next = a.audio_next = -1;
 #ifdef __ANDROID__
+    a.modern_ui = 1;                            /* #152: a phone has no keyboard */
     a.menu_layout = MENU_LAYOUT_MOBILE;         /* #139: touch first on a phone */
 #else
     a.menu_layout = MENU_LAYOUT_DESKTOP;
@@ -3563,7 +3630,7 @@ int main(int argc, char **argv)
     /* #42: which settings the command line named, so the config can fill in
      * only the rest (a flag always wins). */
     int have_scale = 0, have_fullscreen = 0, have_zoom = 0, have_smooth = 0, have_wide = 0, have_video = 0, have_filter = 0,
-        have_aspect = 0, have_music = 0, have_speaker = 0, have_split = 0;
+        have_aspect = 0, have_music = 0, have_speaker = 0, have_split = 0, have_speed = 0, have_modern = 0;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--dir") && i + 1 < argc) dir = argv[++i];
         else if (!strcmp(argv[i], "--map") && i + 1 < argc) { map_idx = (int)strtol(argv[++i], NULL, 0); explicit_start = 1; }
@@ -3601,6 +3668,11 @@ int main(int argc, char **argv)
 #endif
         }                    /* test only: log every smooth present to stderr (#131) */
         else if (!strcmp(argv[i], "--split-step")) { a.split = 1; have_split = 1; }   /* #143: a step in two pictures, scenery first */
+        else if (!strcmp(argv[i], "--modern-ui")) { a.modern_ui = 1; have_modern = 1; }   /* #152 */
+        else if (!strcmp(argv[i], "--no-modern-ui")) { a.modern_ui = 0; have_modern = 1; }
+        else if (!strncmp(argv[i], "--modern-ui=", 12) && (argv[i][12] == '0' || argv[i][12] == '1') && !argv[i][13]) { a.modern_ui = argv[i][12] - '0'; have_modern = 1; }
+        else if (!strcmp(argv[i], "--no-split-step")) { a.split = 0; have_split = 1; }   /* #145: it is on by default */
+        else if (!strncmp(argv[i], "--split-step=", 13) && (argv[i][13] == '0' || argv[i][13] == '1') && !argv[i][14]) { a.split = argv[i][13] - '0'; have_split = 1; }
         else if (!strcmp(argv[i], "--wide")) { a.wide = 1; have_wide = 1; }       /* the 16:10 cavern view (W toggles, #126) */
         /* the drivers all drew for a 4:3 monitor, so their pixels are not
          * square; --aspect 1:1 turns the correction off for pixel-peeping
@@ -3618,7 +3690,7 @@ int main(int argc, char **argv)
             have_video = 1;
         }
         else if (!strcmp(argv[i], "--frames") && i + 1 < argc) { a.max_frames = (unsigned)atoi(argv[++i]); explicit_start = 1; }
-        else if (!strcmp(argv[i], "--speed") && i + 1 < argc) { int v = atoi(argv[++i]); a.speed = v < 1 ? 1 : v > 10 ? 10 : v; a.frame_ms = SPEED_FRAME_MS(a.speed); }
+        else if (!strcmp(argv[i], "--speed") && i + 1 < argc) { int v = atoi(argv[++i]); a.speed = v < 1 ? 1 : v > 10 ? 10 : v; a.frame_ms = SPEED_FRAME_MS(a.speed); have_speed = 1; }
         else if (!strcmp(argv[i], "--town") && i + 1 < argc) { start_in_town = (int)strtol(argv[++i], NULL, 0); explicit_start = 1; }
         else if (!strcmp(argv[i], "--town-col") && i + 1 < argc) town_col = (int)strtol(argv[++i], NULL, 0);
         else if (!strcmp(argv[i], "--town-scr") && i + 1 < argc) town_scr = (int)strtol(argv[++i], NULL, 0);
@@ -3720,7 +3792,16 @@ int main(int argc, char **argv)
         if (!have_zoom && cfg.zoom >= 0) a.zoom = cfg.zoom;
         if (!have_smooth && cfg.smooth >= 0) a.smooth = cfg.smooth < SMOOTH_MODES ? cfg.smooth : SMOOTH_CAMERA;
         if (!have_wide && cfg.wide >= 0) a.wide = cfg.wide;
-        if (!have_split && cfg.split_step >= 0) a.split = cfg.split_step;
+#ifndef __EMSCRIPTEN__
+        if (!have_split) a.split = cfg.split_step >= 0 ? cfg.split_step : 1;   /* #145: on unless switched off */
+#else
+        if (!have_split && cfg.split_step >= 0) a.split = cfg.split_step;     /* the web build: off unless asked (no per-refresh present yet) */
+#endif
+        if (!have_modern && cfg.modern_ui >= 0) a.modern_ui = cfg.modern_ui;   /* #152 */
+        if (!have_speed) {                      /* #145: the player's speed, else digit 6; the engine's own default stays 5 */
+            a.speed = cfg.speed >= 1 && cfg.speed <= 10 ? cfg.speed : SPEED_PLAYER_DEFAULT;
+            a.frame_ms = SPEED_FRAME_MS(a.speed);
+        }
         if (!have_video && cfg.video[0])   { int m = video_mode_by_name(cfg.video); if (m >= 0) a.video = m; }
         if (!have_filter && cfg.filter[0]) { int f = present_filter_by_name(cfg.filter); if (f >= 0) a.filter = f; }
         if (!have_aspect && cfg.aspect[0]) a.square = !strcmp(cfg.aspect, "1:1") || !strcmp(cfg.aspect, "square");

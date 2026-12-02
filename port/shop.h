@@ -141,4 +141,8 @@ void     sage_level_magic(const Shop *s, int level, uint8_t out[7]);
 int      sage_assess(Shop *s);                  /* kenj_assess A22E: 0..4 */
 void     sage_level_up(Shop *s);                /* kenj_level_up A2B4 */
 
+/* #145, presentation only: 1 while the sage's name entry (kenj_name_edit) reads typed
+ * characters, so the touch overlay shows its digits and Y / N then.  The engine never reads it. */
+extern int shop_text_entry;
+
 #endif

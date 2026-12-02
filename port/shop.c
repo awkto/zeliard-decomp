@@ -1619,7 +1619,16 @@ static int kenj_release_wait(Shop *s, uint8_t bit)
  * then int 61h: R/L move the cursor (and wait for the release), U/D move the
  * file list exactly like menu_select (a 40-tick slide or scroll, no boundary
  * inside, repeating while held). */
+static int kenj_name_edit_run(Shop *s);
+int shop_text_entry;                    /* #145: see shop.h */
 static int kenj_name_edit(Shop *s)
+{
+    shop_text_entry = 1;
+    int r = kenj_name_edit_run(s);
+    shop_text_entry = 0;
+    return r;
+}
+static int kenj_name_edit_run(Shop *s)
 {
     Town *t = s->t;
     if (t) { t->last_ascii = 0; t->btn1_edge = t->btn2_edge = 0; }   /* A55E..A56D (FF74 = FF: text entry) */

@@ -156,11 +156,11 @@ static int meets(const TouchCtl *c, int x, int y, int w, int h)
 /* Every control inside the window, none touching another or the picture? */
 static int layout_ok(const TouchLayout *L)
 {
-    for (int i = 0; i < TC_COUNT; i++) {
+    for (int i = 0; i < TC_SPDDN; i++) {                 /* - SPEED + are regrouped cells (strip_dress) */
         const TouchCtl *a = &L->c[i];
         if (a->w <= 0 || a->x < 0 || a->y < 0 || a->x + a->w > L->win_w || a->y + a->h > L->win_h) return 0;
         if (meets(a, L->cx, L->cy, L->cw, L->ch)) return 0;
-        for (int j = i + 1; j < TC_COUNT; j++)
+        for (int j = i + 1; j < TC_SPDDN; j++)
             if (meets(a, L->c[j].x, L->c[j].y, L->c[j].w, L->c[j].h)) return 0;
     }
     return 1;
@@ -233,6 +233,7 @@ int touch_hit(const TouchLayout *L, int x, int y)
     if (dx * dx + dy * dy <= sr * sr) return TC_STICK;
     for (int i = TC_SWORD; i < TC_COUNT; i++) {
         const TouchCtl *c = &L->c[i];
+        if (c->w <= 0) continue;                 /* not shown (the strip's regrouped cells, #145) */
         if (c->shape == TSH_CIRCLE) {
             long cx = c->x + c->w / 2, cy = c->y + c->h / 2, r = c->w / 2;
             long ex = x - cx, ey = y - cy;
@@ -273,11 +274,58 @@ void touch_init(Touch *t, int mode, int size_pct, int opacity_pct)
     t->size = size_pct < 0 ? TOUCH_DEF_SIZE : clampi(size_pct, TOUCH_SIZE_MIN, TOUCH_SIZE_MAX);
     t->opacity = opacity_pct < 0 ? TOUCH_DEF_OPACITY : clampi(opacity_pct, TOUCH_OPACITY_MIN, TOUCH_OPACITY_MAX);
     t->visible = mode == TOUCH_ON;
+    t->speed_digit = 6;
     touch_layout(&t->L, 640, 480, t->size);
+}
+
+/* Modern UI (#145): regroup the strip's cells (Z = cell 0, the digits 1..11).  In one row (portrait,
+ * overlay): - takes cells 0..2, the speed 3..8, + 9..11; Y alone 0..5 and N 6..11.  In the
+ * landscape 4 x 3 grid: the speed the first row, - and + the second; Y the first row, N the second.
+ * A cell nothing is using gets no size, so it is neither drawn nor hit. */
+static TouchCtl *cell(TouchLayout *L, int i) { return &L->c[strip_id(i)]; }
+static TouchCtl span(TouchLayout *L, int i0, int i1)
+{
+    TouchCtl c = *cell(L, i0);
+    const TouchCtl *b = cell(L, i1);
+    c.shape = TSH_RECT; c.w = b->x + b->w - c.x; c.h = b->y + b->h - c.y;
+    c.label[0] = c.sub[0] = 0; c.icon = TI_NONE;
+    return c;
+}
+static void strip_dress(Touch *t)
+{
+    TouchLayout *L = &t->L;
+    for (int id = TC_SPDDN; id <= TC_SPDUP; id++) memset(&L->c[id], 0, sizeof L->c[id]);
+    if (!t->modern || L->c[TC_ZOOM].w <= 0) return;
+    strncpy(L->c[TC_SPEED].label, "ZOOM", sizeof L->c[0].label - 1);   /* the zoom's way in, now Z is gone */
+    int row = cell(L, 4)->y == cell(L, 0)->y;
+    TouchCtl dn = span(L, row ? 0 : 4, row ? 2 : 5), val = span(L, row ? 3 : 0, row ? 8 : 3), up = span(L, row ? 9 : 6, row ? 11 : 7);
+    TouchCtl y = span(L, 0, row ? 5 : 3), n = span(L, row ? 6 : 4, row ? 11 : 7);
+    TouchCtl ya = span(L, 10, 10), nb = span(L, 11, 11);
+    int keys = t->keys;
+    for (int i = 0; i < TC_NSTRIP; i++)
+        if (!(keys & TK_DIGITS) || i == 0 || i >= 10) cell(L, i)->w = cell(L, i)->h = 0;   /* Z always; the digits unless asked */
+    if (keys == TK_YN) {                         /* Y / N alone: two big keys */
+        y.over = n.over = L->c[TC_ZOOM].over;
+        strcpy(y.label, "Y"); strcpy(n.label, "N");
+        L->c[TC_KEY0 + 9] = y; L->c[TC_KEY0 + 10] = n;
+    } else if (keys & TK_YN) {                   /* with the digits: in their own cells */
+        TouchCtl *a = cell(L, 10), *b = cell(L, 11);
+        ya.over = nb.over = L->c[TC_ZOOM].over;
+        strcpy(ya.label, "Y"); strcpy(nb.label, "N");
+        *a = ya; *b = nb;
+    } else if (!keys && !t->dialog) {           /* normal play: the speed */
+        dn.over = val.over = up.over = L->c[TC_ZOOM].over;
+        strcpy(dn.label, "-"); strcpy(up.label, "+");
+        int d = t->speed_digit < 0 ? 0 : t->speed_digit > 9 ? 9 : t->speed_digit;
+        memcpy(val.label, "SPEED 0", 8);
+        val.label[6] = (char)('0' + d);
+        L->c[TC_SPDDN] = dn; L->c[TC_SPDVAL] = val; L->c[TC_SPDUP] = up;
+    }
 }
 
 static void relabel(Touch *t)
 {
+    strip_dress(t);
     if (!t->dialog) return;
     static const struct { int id; const char *s; } d[] = {
         { TC_ESC, "CANCEL" }, { TC_ITEMS, "OK" }, { TC_SWORD, "PICK" }, { TC_MAGIC, "DEL" }, { TC_COMBO, "" }, { TC_JUMP, "" } };
@@ -314,6 +362,33 @@ void touch_set_dialog(Touch *t, int on)
 }
 
 void touch_set_zoom_lit(Touch *t, int on) { t->zoom_lit = on != 0; }
+
+static void relayout(Touch *t)                  /* the cells back in place, then regrouped */
+{
+    const TouchLayout *L = &t->L;
+    touch_layout_in(&t->L, L->win_w, L->win_h, t->size, L->cx, L->cy, L->cw, L->ch);
+    relabel(t);
+}
+void touch_set_modern(Touch *t, int on)
+{
+    on = on != 0;
+    if (on == t->modern) return;
+    t->modern = on;
+    relayout(t);
+}
+void touch_set_keys(Touch *t, int keys)
+{
+    keys &= TK_DIGITS | TK_YN;
+    if (keys == t->keys) return;
+    t->keys = keys;
+    if (t->modern) relayout(t);
+}
+void touch_set_speed(Touch *t, int digit)
+{
+    if (digit == t->speed_digit) return;
+    t->speed_digit = digit;
+    if (t->modern) relayout(t);                 /* strip_dress works on the cells as laid out */
+}
 
 int touch_visible(const Touch *t) { return t->visible && t->mode != TOUCH_OFF; }
 
@@ -385,7 +460,10 @@ void touch_finger_down(Touch *t, long long id, int x, int y)
     case TC_ESC:   push(t, TEV_ESC, 0); break;
     case TC_GEAR:  push(t, TEV_MENU, 0); break;
     case TC_MAP:   push(t, TEV_MAP, 0); break;
-    case TC_SPEED: push(t, TEV_SPEED, 0); break;
+    case TC_SPEED: push(t, t->modern ? TEV_ZOOM : TEV_SPEED, 0); break;   /* Modern UI: the ZOOM pill */
+    case TC_SPDDN: push(t, TEV_SPEED_DN, 0); break;
+    case TC_SPDUP: push(t, TEV_SPEED_UP, 0); break;
+    case TC_SPDVAL: break;                                                 /* the number: a readout */
     case TC_ZOOM:  push(t, TEV_ZOOM, 0); break;
     case TC_ITEMS: push(t, TEV_ITEMS, 0); break;
     case TC_QSAVE: push(t, TEV_QSAVE, 0); break;
@@ -395,7 +473,7 @@ void touch_finger_down(Touch *t, long long id, int x, int y)
         if (t->nev) { t->ev[t->nev - 1].x = x; t->ev[t->nev - 1].y = y; }
         break;
     default:
-        if (f->ctl >= TC_KEY0) push(t, TEV_CHAR, t->L.c[f->ctl].label[0]);
+        if (f->ctl >= TC_KEY0 && f->ctl < TC_KEY0 + TC_NKEYS) push(t, TEV_CHAR, t->L.c[f->ctl].label[0]);
         break;
     }
 }
@@ -617,7 +695,12 @@ static void ctl_colours(const Touch *t, int id, Rgb *fill, Rgb *ink)
     case TC_QSAVE: case TC_QLOAD: *fill = GREEN_BG; *ink = GREEN; break;
     case TC_ZOOM:  if (t->zoom_lit) { *fill = GREEN; *ink = GREEN_INK; } else { *fill = GREEN_BG; *ink = GREEN; } break;
     case TC_MAP:   *ink = TEAL; break;
-    case TC_SPEED: case TC_TURBO: *ink = GOLD; break;
+    case TC_SPEED:
+        if (t->modern) { if (t->zoom_lit) { *fill = GREEN; *ink = GREEN_INK; } else { *fill = GREEN_BG; *ink = GREEN; } }   /* ZOOM, as Z was */
+        else *ink = GOLD;
+        break;
+    case TC_TURBO: case TC_SPDDN: case TC_SPDUP: *ink = GOLD; break;
+    case TC_SPDVAL: *fill = WELL; break;
     default:
         if (id == TC_KEY0 + 9 || id == TC_KEY0 + 10) *ink = GOLD;   /* Y, N */
         break;
@@ -694,7 +777,7 @@ static void signature(const Touch *t, int sig[16])
     for (int i = 0; i < TC_COUNT && i < 31; i++) if (touch_ctl_down(t, i)) mask |= 1 << i;
     touch_knob(t, &kx, &ky);
     int v[16] = { L->win_w, L->win_h, L->cx, L->cy, L->cw, L->ch, t->size, t->dialog, t->zoom_lit, mask, kx, ky,
-                  L->overlay, L->panel, 1, 0 };
+                  L->overlay, L->panel, 1000 + 100 * t->modern + 10 * t->keys + t->speed_digit, 0 };   /* [15] stays 0: touch_invalidate */
     memcpy(sig, v, sizeof v);
 }
 

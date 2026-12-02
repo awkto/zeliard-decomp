@@ -37,6 +37,7 @@ enum {                                  /* what a row is bound to (the host's sw
     MI_TOUCH_MODE, MI_TOUCH_SIZE, MI_TOUCH_OPACITY,
     MI_TOUCH_HAPTICS, MI_ORIENTATION,   /* mobile (#139 step 2): vibrate on press; portrait / landscape */
     MI_SPLIT,                           /* #143: split step (a step in two pictures, scenery first) */
+    MI_MODERN_UI,                       /* #152: Modern UI (no keyboard needed in play; the speed's - / +, #145) */
     MI_KEYS,                            /* MK_INFOLIST: the key reference (host rows) */
     MI_TEXT,                            /* MK_INFO: a fixed line of text */
     MI_COUNT
@@ -44,6 +45,7 @@ enum {                                  /* what a row is bound to (the host's sw
 
 #define MENU_SHOW_DESKTOP 1u            /* item mask bits; 0 = every layout */
 #define MENU_SHOW_MOBILE  2u
+#define MENU_SHOW_MODERN  4u            /* Modern UI is on (#152): a row with only this bit shows in either layout then */
 
 typedef struct MenuItem {
     int         kind, id, arg;
