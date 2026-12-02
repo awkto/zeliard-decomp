@@ -31,6 +31,7 @@
 #include "mapview.h"
 #include "restore.h"
 #include "speed.h"
+#include "prompt.h"
 #include "config.h"
 #include "sync.h"
 #include "synclife.h"
@@ -87,6 +88,7 @@ typedef struct {
     Restore  rest;
     int      restore_req;
 #define REST_Q_TAP 0x20000000           /* rest_q entry: a touch tap, (fy << 10) | fx in the 320x200 frame */
+#define REST_Q_PI  0x10000000           /* rest_q entry, Modern UI (#152): a pad / touch input, | PI_* (prompt.h) */
     int      touch_prev_dirs, touch_prev_btn;   /* #54: edge detection for the dialogs */
     int      rest_q[16], rest_qn;       /* SDL keys the dialog has not consumed yet */
     int      sync_dlg;                  /* the ask-before-link dialog (#55) owns the keyboard */
@@ -206,6 +208,11 @@ typedef struct {
      * keep presenting, sm_gap_ms the least time between two such presents (the display period) */
     int smooth, sm_live;
     int modern_ui;                      /* #152 Modern UI: no keyboard needed in play (the touch strip, the speed's - / +, #145) */
+    int last_dev;                       /* #152: the device last used (PD_*, -1 none yet): which hint the prompts show */
+    uint8_t pad_dlg_dirs;               /* #152: the stick's directions at the last dialog poll (its edges are the moves) */
+    uint8_t name_q[24]; int name_qn;    /* #152: FF29 bytes still to type into the sage's name box, one a poll */
+    int sage_was;                       /* #152: shop_text_entry at the last town poll (its rise offers the default name) */
+    int pic_x, pic_y, pic_w, pic_h;     /* #152: where the game picture went in the window (the hint line sits on it) */
     int split;                          /* #143 split step (opt-in, presentation only): a step in two pictures, see split_out */
     int fix_feather;                    /* #150 (opt-in, gameplay): the Kioku Feather goes to the furthest sage met, see game_feather_map */
     int fast_talk;                      /* #148 (opt-in, pacing only): shop text at once, shop waits and dissolves faster, see fast_phase */
@@ -1191,17 +1198,94 @@ static void speed_step(App *a, int dir);       /* #145: the touch strip's - / + 
  *   - F9 "Speed change / Select 0-9:"    speed.c speed_key SP_DIGIT (kernel [114], read_digit 085E): a digit
  *   - the sage's save "Input name:"      shop.c kenj_name_edit (kenjpro A559, FF29 = Town.last_ascii): letters, digits
  * The shops' Yes / No questions (shop.c 74D3) are lists (stick + sword), and the sync dialog
- * (syncdlg.c) takes Up / Down / Enter: neither reads a key.  A picker for F7 and the gamepad's
- * Y / N plug in here (and in the TEV_CHAR / rest_q paths) without touching the strip. */
+ * (syncdlg.c) takes Up / Down / Enter: neither reads a key.  Step 2 (#152): under Modern UI each of
+ * them also answers the stick, OK (sword) and BACK (magic), through prompt.c, from the pad, the touch
+ * controls and the keyboard alike (rest_q REST_Q_PI entries, prompt_pin, town_present for the sage). */
 #ifdef HAVE_SDL
 static int touch_prompt_keys(const App *a)
 {
     int k = 0;
     if (a->rest.state == RS_CONFIRM) k |= TK_YN;
-    if (a->rest.state == RS_PICK) k |= TK_DIGITS | TK_YN;
+    /* #152 step 2: the F7 picker needs no typing (the stick and a tap choose, SWORD loads), and the sage's
+     * box offers NEW (the next free HERO1..9) besides the list; the strip only shows under Modern UI */
     if (a->spd.state == SP_DIGIT) k |= TK_DIGITS;
-    if (shop_text_entry) k |= TK_DIGITS | TK_YN;
+    if (shop_text_entry && !a->rest.state && !a->spd.state) k = TK_NEW;
     return k;
+}
+/* #152: a rest_q entry as a Modern UI input (PI_NONE: a key the dialog reads as before -- letters,
+ * digits, Y / N, Space, Backspace) */
+static int prompt_pin(int sym)
+{
+    if (sym & REST_Q_PI) return sym & 0xFF;
+    switch (sym) {
+    case SDLK_RETURN: case SDLK_KP_ENTER: return PI_OK;
+    case SDLK_ESCAPE: return PI_BACK;
+    case SDLK_UP: return PI_UP;       case SDLK_DOWN: return PI_DOWN;
+    case SDLK_LEFT: return PI_LEFT;   case SDLK_RIGHT: return PI_RIGHT;
+    default: return PI_NONE;
+    }
+}
+/* #152: the pad's left stick alone (the d-pad comes as button events; ACT_UP's A must not move a list) */
+static uint8_t pad_stick_dirs(App *a)
+{
+    if (!a->pad) return 0;
+    int x = SDL_GameControllerGetAxis(a->pad, SDL_CONTROLLER_AXIS_LEFTX), y = SDL_GameControllerGetAxis(a->pad, SDL_CONTROLLER_AXIS_LEFTY);
+    return (uint8_t)((y < -16000 ? DIR_UP : 0) | (y > 16000 ? DIR_DOWN : 0) | (x < -16000 ? DIR_LEFT : 0) | (x > 16000 ? DIR_RIGHT : 0));
+}
+/* #152: type the next free HERO1..HERO9 into the sage's name box, as a keyboard would: the bytes go to
+ * FF29 (Town.last_ascii) one a poll (town_present), Backspaces first when the box holds a name */
+static void sage_new_name(App *a)
+{
+    const Shop *sp = a->sh.town.shop;
+    if (!sp || !shop_text_entry) return;
+    char nm[9];
+    prompt_default_name(&sp->kj_files[0][0], sizeof sp->kj_files[0], sp->kj_nfiles, nm);
+    a->name_qn = prompt_name_keys(nm, sp->kj_len != 0, a->name_q, (int)sizeof a->name_q);
+    statekeys_osd(&a->sk, "NAME %s", nm);
+}
+/* ...and what SWORD / MAGIC say meanwhile (Modern UI only; classic keeps PICK / DEL) */
+static int touch_prompt_labels(const App *a)
+{
+    if (!a->modern_ui) return TL_CLASSIC;
+    if (a->rest.state == RS_CONFIRM) return TL_YESNO;
+    if (a->rest.state || a->spd.state || a->sync_dlg) return TL_OKBACK;
+    if (shop_text_entry) return TL_PICKBACK;
+    return TL_CLASSIC;
+}
+/* the prompt that is up, for its hint line (PH_NONE: none, or Modern UI is off) */
+static int prompt_ctx_now(const App *a)
+{
+    if (!a->modern_ui) return PH_NONE;
+    if (a->sync_dlg) return PH_SYNC;
+    int c = prompt_dialog_ctx(a->rest.state, a->spd.state);
+    if (c) return c;
+    return shop_text_entry ? PH_SAGE : PH_NONE;
+}
+static int prompt_dev_now(const App *a)
+{
+    if (a->last_dev >= PD_KEYS) return a->last_dev;
+    if (a->pad) return PD_PAD;
+    return touch_visible(&a->touch) ? PD_TOUCH : PD_KEYS;
+}
+/* #152: the hint line, on the picture's lower edge (over the HUD panel, clear of every prompt's window) */
+static void prompt_hint_draw(App *a)
+{
+    int ctx = prompt_ctx_now(a);
+    if (!ctx || a->pic_w <= 0 || a->pic_h <= 0) return;
+    const char *msg = prompt_hint(ctx, prompt_dev_now(a));
+    if (!*msg) return;
+    int s = a->pic_w / 320;
+    if (s < 1) s = 1;
+    if (s > 5) s = 5;
+    int w = statekeys_text_width(msg, s);
+    while (s > 1 && w + 8 * s > a->pic_w) w = statekeys_text_width(msg, --s);
+    int x0 = a->pic_x + (a->pic_w - w) / 2, y0 = a->pic_y + a->pic_h * 41 / 50;
+    SDL_Rect bar = { x0 - 4 * s, y0 - 3 * s, w + 8 * s, 13 * s };
+    SDL_SetRenderDrawBlendMode(a->ren, SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawColor(a->ren, 0, 0, 0, 200);
+    SDL_RenderFillRect(a->ren, &bar);
+    SDL_SetRenderDrawBlendMode(a->ren, SDL_BLENDMODE_NONE);
+    mv_text(a, x0, y0, s, msg, 255, 235, 120);
 }
 #endif
 static void present_out(App *a, int sw, int sh, int dump)
@@ -1227,7 +1311,13 @@ static void present_out(App *a, int sw, int sh, int dump)
         }
         present_set_portrait_top(touch_visible(&a->touch));
         present_set_zoom(zoomed);
+        a->pic_w = a->pic_h = 0;
+        if (prompt_ctx_now(a) && SDL_GetRendererOutputSize(a->ren, &ow, &oh) == 0) {   /* #152: where the hint goes */
+            present_view(a->filter, ow, oh, sw, sh, dw, dh, touch_visible(&a->touch), zoomed, &x, &y, &w, &h, &cx, &cy, &cw, &ch);
+            a->pic_x = x; a->pic_y = y; a->pic_w = w; a->pic_h = h;
+        }
         touch_set_dialog(&a->touch, a->rest.state || a->spd.state || a->sync_dlg);
+        touch_set_labels(&a->touch, touch_prompt_labels(a));
         /* Modern UI (#152, #145): the strip's digits and Y / N only while the game prompts for them, else - SPEED + */
         touch_set_modern(&a->touch, a->modern_ui);
         touch_set_keys(&a->touch, touch_prompt_keys(a));
@@ -1237,6 +1327,7 @@ static void present_out(App *a, int sw, int sh, int dump)
     if (present_render(a->ren, a->tex, sw, sh, dw, dh, a->filter) != 0)
         fprintf(stderr, "[video] present: %s\n", SDL_GetError());
     osd_draw(a);
+    prompt_hint_draw(a);                     /* #152: which control answers the prompt that is up */
     mv_draw(a);                              /* the M-key map viewer / the town note */
     if (!a->mv_open) touch_draw(&a->touch, a->ren);   /* #54: over the frame, after the filter (the map viewer has the screen) */
 #ifdef ZEL_MENU
@@ -1592,6 +1683,7 @@ static void pump_events(App *a, Game *g)
             break;
         case SDL_CONTROLLERDEVICEREMOVED: pad_closed(a, e.cdevice.which); break;
         case SDL_FINGERDOWN: case SDL_FINGERMOTION: case SDL_FINGERUP: {
+            if (e.type == SDL_FINGERDOWN) a->last_dev = PD_TOUCH;
             int ow = 0, oh = 0;
             if (SDL_GetRendererOutputSize(a->ren, &ow, &oh) != 0) break;
             if (a->mv_open) { mv_finger(a, &e.tfinger, ow, oh); break; }   /* #142: the map viewer takes the fingers */
@@ -1616,8 +1708,26 @@ static void pump_events(App *a, Game *g)
                     mv_drag(a, e.motion.xrel * ow / ww, e.motion.yrel * oh / wh);
             }
             break;
+        case SDL_CONTROLLERAXISMOTION:
+            if (e.caxis.value > 16000 || e.caxis.value < -16000) a->last_dev = PD_PAD;
+            break;
         case SDL_CONTROLLERBUTTONDOWN:
             touch_note_other_input(&a->touch);
+            a->last_dev = PD_PAD;
+            if (a->modern_ui && !a->mv_open && !input_pad_event_match(&a->in, ACT_PAUSE, e.cbutton.button)) {
+                int b = e.cbutton.button, pin = PI_NONE;
+                if (a->rest.state || a->spd.state || a->sync_dlg) {    /* #152: a dialog: A / sword = OK, B / magic = BACK, the d-pad moves */
+                    if (b == SDL_CONTROLLER_BUTTON_A || input_pad_event_match(&a->in, ACT_SWORD, b)) pin = PI_OK;
+                    else if (b == SDL_CONTROLLER_BUTTON_B || input_pad_event_match(&a->in, ACT_MAGIC, b)) pin = PI_BACK;
+                    else if (b == SDL_CONTROLLER_BUTTON_DPAD_UP) pin = PI_UP;
+                    else if (b == SDL_CONTROLLER_BUTTON_DPAD_DOWN) pin = PI_DOWN;
+                    else if (b == SDL_CONTROLLER_BUTTON_DPAD_LEFT) pin = PI_LEFT;
+                    else if (b == SDL_CONTROLLER_BUTTON_DPAD_RIGHT) pin = PI_RIGHT;
+                    if (pin && a->rest_qn < 16) a->rest_q[a->rest_qn++] = REST_Q_PI | pin;
+                    break;
+                }
+                if (shop_text_entry && b == SDL_CONTROLLER_BUTTON_LEFTSHOULDER) { sage_new_name(a); break; }   /* #152: LB = NEW */
+            }
             if (a->mv_open && input_pad_event_match(&a->in, ACT_PAUSE, e.cbutton.button)) mv_close(a);
 #ifdef ZEL_MENU
             else if (input_pad_event_match(&a->in, ACT_PAUSE, e.cbutton.button)) a->esc_edge = 1;   /* Start: the menu (#139) */
@@ -1630,6 +1740,7 @@ static void pump_events(App *a, Game *g)
             if (e.key.keysym.sym == SDLK_AC_BACK) { if (a->mv_open) mv_close(a); else a->esc_edge = 1; break; }   /* Back = pause, not quit; closes the map */
 #endif
             touch_note_other_input(&a->touch);       /* #54: keyboard use hides the overlay */
+            a->last_dev = PD_KEYS;
             /* the F7 dialog owns the keyboard while it is up */
             if (a->rest.state || a->spd.state || a->sync_dlg) {
                 if (!e.key.repeat && a->rest_qn < 16) a->rest_q[a->rest_qn++] = (int)e.key.keysym.sym;
@@ -1708,7 +1819,7 @@ static void pump_events(App *a, Game *g)
             int sym = 0;
             switch (te.kind) {
             case TEV_ESC:   sym = SDLK_ESCAPE; break;
-            case TEV_ITEMS: sym = SDLK_RETURN; break;
+            case TEV_ITEMS: sym = SDLK_RETURN; break;     /* Modern UI: Enter is OK (prompt_pin) */
             case TEV_QSAVE: case TEV_QLOAD: break;
             case TEV_CHAR:  sym = (te.ch >= 'A' && te.ch <= 'Z') ? te.ch + 32 : te.ch; break;
             case TEV_TAP: {
@@ -1733,16 +1844,23 @@ static void pump_events(App *a, Game *g)
         case TEV_QSAVE: if (g) { statekeys_request(&a->sk, &a->sh, STATE_REQ_SAVE, -1); } break;
         case TEV_QLOAD: if (g) { statekeys_request(&a->sk, &a->sh, STATE_REQ_LOAD, -1); } break;
         case TEV_CHAR:  a->sh.town.last_ascii = (uint8_t)te.ch; break;
+        case TEV_NEWNAME: if (a->modern_ui && shop_text_entry) sage_new_name(a); break;   /* #152 */
         default: break;
         }
     }
     if (a->rest.state || a->spd.state || a->sync_dlg) {          /* stick edges and Sword/Magic: list, caret, Space, Backspace */
         static const struct { int dir, sym; } dm[] = { { DIR_UP, SDLK_UP }, { DIR_DOWN, SDLK_DOWN }, { DIR_LEFT, SDLK_LEFT }, { DIR_RIGHT, SDLK_RIGHT } };
         int nb = touch_buttons(&a->touch) & ~a->touch_prev_btn;
-        for (int i = 0; i < 4; i++) if ((tdirs & dm[i].dir) && !(a->touch_prev_dirs & dm[i].dir) && a->rest_qn < 16) a->rest_q[a->rest_qn++] = dm[i].sym;
-        if ((nb & 1) && a->rest_qn < 16) a->rest_q[a->rest_qn++] = SDLK_SPACE;
-        if ((nb & 2) && a->rest_qn < 16) a->rest_q[a->rest_qn++] = SDLK_BACKSPACE;
+        uint8_t ed = (uint8_t)(tdirs & ~a->touch_prev_dirs);
+        if (a->modern_ui) { nb |= a->touch.latch_btns & 3; ed |= a->touch.latch_stick; }   /* #152: a tap that came and went inside one wait counts too (#143's latch) */
+        for (int i = 0; i < 4; i++) if ((ed & dm[i].dir) && a->rest_qn < 16) a->rest_q[a->rest_qn++] = dm[i].sym;
+        /* Modern UI (#152): SWORD is OK and MAGIC is BACK; classic: Space and Backspace */
+        if ((nb & 1) && a->rest_qn < 16) a->rest_q[a->rest_qn++] = a->modern_ui ? REST_Q_PI | PI_OK : SDLK_SPACE;
+        if ((nb & 2) && a->rest_qn < 16) a->rest_q[a->rest_qn++] = a->modern_ui ? REST_Q_PI | PI_BACK : SDLK_BACKSPACE;
         touch_take(&a->touch, NULL);             /* #143: a dialog's taps were keys; the next game step must not see them again */
+        uint8_t sd = a->modern_ui ? pad_stick_dirs(a) : 0;   /* #152: the pad's stick moves a dialog's list or digit, one step a push */
+        for (int i = 0; i < 4; i++) if ((sd & dm[i].dir) && !(a->pad_dlg_dirs & dm[i].dir) && a->rest_qn < 16) a->rest_q[a->rest_qn++] = dm[i].sym;
+        a->pad_dlg_dirs = sd;
     }
     a->touch_prev_dirs = tdirs;
     a->touch_prev_btn = touch_buttons(&a->touch);
@@ -2419,14 +2537,23 @@ static void restore_modal(App *a, Game *g, Town *t)
             a->zoomable = 0;
             frame_wait(a, g, &next);                        /* pumps events into rest_q */
             if (a->rest_qn) {
-                int sym = a->rest_q[0];
+                int sym = a->rest_q[0], pin = a->modern_ui ? prompt_pin(sym) : PI_NONE;
                 memmove(a->rest_q, a->rest_q + 1, (size_t)(--a->rest_qn) * sizeof a->rest_q[0]);
                 if (sym & REST_Q_TAP) restore_tap(r, &a->sh, sym & 1023, (sym >> 10) & 1023);
+                else if (pin) {                             /* #152 Modern UI: the stick, OK and BACK (prompt.c) */
+                    int ks[2], n = prompt_restore_keys(r->state, pin, ks), was = r->state;
+                    for (int i = 0; i < n; i++) restore_key(r, &a->sh, ks[i], 0);
+                    if (was == RS_CONFIRM && r->state == RS_PICK) prompt_restore_highlight(r);
+                }
                 else key = restore_sdl_key(sym, &ch);
             }
         }
 #endif
+        int was = r->state;
         if (key != RK_NONE) restore_key(r, &a->sh, key, ch);
+#ifdef HAVE_SDL
+        if (a->modern_ui && !a->headless && was == RS_CONFIRM && r->state == RS_PICK) prompt_restore_highlight(r);   /* #152: Y typed */
+#endif
     }
     if (a->quit && r->state) { r->state = RS_CLOSED; audio_music_pause(0); }
     a->restore_req = 0;
@@ -2482,6 +2609,9 @@ static void speed_modal(App *a, Game *g, Town *t)
 #endif
     while (d->state && !a->quit) {
         if (t) fb_town(a, t); else fb_fight(a, g);
+#ifdef HAVE_SDL
+        d->modern = a->modern_ui && !a->headless;          /* #152: the digit on offer, moved by Up / Down */
+#endif
         speed_draw(d, &a->sh, a->fb);
         int key = SPK_NONE, digit = -1;
         if (a->headless) {
@@ -2508,7 +2638,9 @@ static void speed_modal(App *a, Game *g, Town *t)
             if (a->rest_qn) {
                 int sym = a->rest_q[0];
                 memmove(a->rest_q, a->rest_q + 1, (size_t)(--a->rest_qn) * sizeof a->rest_q[0]);
+                int pin = d->modern ? prompt_pin(sym) : PI_NONE;
                 if (sym & REST_Q_TAP) key = SPK_ANY;        /* a tap is a fire press */
+                else if (pin) key = prompt_speed_key(d, pin, &digit);   /* #152 Modern UI */
                 else key = speed_sdl_key(sym, &digit);
             }
         }
@@ -2579,6 +2711,11 @@ static int sync_ask_modal(App *a)
             int sym = a->rest_q[0], key = RK_NONE; char ch;
             memmove(a->rest_q, a->rest_q + 1, (size_t)(--a->rest_qn) * sizeof a->rest_q[0]);
             key = restore_sdl_key(sym, &ch);
+            if (sym & REST_Q_PI) {                      /* #152 Modern UI: the pad's / touch's OK and BACK */
+                static const int pk[] = { RK_NONE, RK_UP, RK_DOWN, RK_LEFT, RK_RIGHT, RK_ACCEPT, RK_CANCEL };
+                int p = sym & 0xFF;
+                key = p >= 0 && p <= PI_BACK ? pk[p] : RK_NONE;
+            }
             syncdlg_key(&d, key);
         }
     }
@@ -3547,10 +3684,30 @@ static void town_present(Town *t)
         if (script_next(a)) { t->dirs |= a->script_dirs; b |= (uint8_t)(a->script_btns & 3); }
         else if (getenv("ZEL_LIVE_SCRIPT_QUIT")) a->quit = 1;
     }
+    int menu = key_menu(a, k, 1) || pad_menu(a);
+    /* #152 Modern UI, the sage's "Input name:" (kenjpro A559): pad A is Enter (save) rather than ACT_UP's jump,
+     * B is the magic (back); an empty box gets the next free HERO1..9 typed into it; NEW / LB type one any time.
+     * The bytes go to FF29 one a poll, as typed keys do; outside the box the queue is dropped. */
+    if (!shop_text_entry) a->name_qn = 0;
+    else if (a->modern_ui) {
+        if (!a->sage_was && !t->g->player_name[0]) sage_new_name(a);
+        if (a->pad && SDL_GameControllerGetButton(a->pad, SDL_CONTROLLER_BUTTON_A)) {
+            menu = 1;
+            if (!SDL_GameControllerGetButton(a->pad, SDL_CONTROLLER_BUTTON_DPAD_UP) && !(pad_stick_dirs(a) & DIR_UP) &&
+                !(key_dirs(a, k, 1) & DIR_UP) && !(ts.dirs & DIR_UP))
+                t->dirs &= (uint8_t)~DIR_UP;
+        }
+        if (a->pad && SDL_GameControllerGetButton(a->pad, SDL_CONTROLLER_BUTTON_B)) b |= 2;
+        if (a->name_qn && !t->last_ascii) {
+            t->last_ascii = a->name_q[0];
+            memmove(a->name_q, a->name_q + 1, (size_t)--a->name_qn);
+        }
+    }
+    a->sage_was = shop_text_entry;
     if ((b & 1) && !(t->buttons & 1)) t->btn1_edge = 0xFF;
     if ((b & 2) && !(t->buttons & 2)) t->btn2_edge = 0xFF;
     t->buttons = b;
-    t->menu_key = (uint8_t)(key_menu(a, k, 1) || pad_menu(a));   /* FF18 bit0 */
+    t->menu_key = (uint8_t)menu;   /* FF18 bit0 */
 #endif
 }
 
@@ -3651,6 +3808,7 @@ int main(int argc, char **argv)
     static App a; memset(&a, 0, sizeof a);
     a.frame_ms = FRAME_MS_DEFAULT; a.speed = SPEED_DEFAULT; a.scale = 3; a.video = VID_MCGA; a.ring_dbg = -1;
     a.video_next = a.audio_next = -1;
+    a.last_dev = -1;                            /* #152: no device used yet */
 #ifdef __ANDROID__
     a.modern_ui = 1;                            /* #152: a phone has no keyboard */
     a.menu_layout = MENU_LAYOUT_MOBILE;         /* #139: touch first on a phone */

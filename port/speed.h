@@ -33,6 +33,8 @@ typedef struct SpeedDlg {
     int state;
     int speed;                  /* FF33, 1..10 */
     int digit;                  /* typed digit, valid in SP_ANY */
+    int modern;                 /* Modern UI (#152): Up / Down move `pick`, shown in the box (prompt.c); host-set */
+    int pick;                   /* ...the digit on offer, 0..9, the current speed's at open */
 } SpeedDlg;
 
 /* F9: dialog_open (sfx #2).  `ff33` is the current speed. */

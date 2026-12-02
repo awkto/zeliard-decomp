@@ -301,10 +301,15 @@ static void strip_dress(Touch *t)
     TouchCtl dn = span(L, row ? 0 : 4, row ? 2 : 5), val = span(L, row ? 3 : 0, row ? 8 : 3), up = span(L, row ? 9 : 6, row ? 11 : 7);
     TouchCtl y = span(L, 0, row ? 5 : 3), n = span(L, row ? 6 : 4, row ? 11 : 7);
     TouchCtl ya = span(L, 10, 10), nb = span(L, 11, 11);
+    TouchCtl nw = span(L, 0, row ? 11 : 7);
     int keys = t->keys;
     for (int i = 0; i < TC_NSTRIP; i++)
         if (!(keys & TK_DIGITS) || i == 0 || i >= 10) cell(L, i)->w = cell(L, i)->h = 0;   /* Z always; the digits unless asked */
-    if (keys == TK_YN) {                         /* Y / N alone: two big keys */
+    if (keys == TK_NEW) {                        /* #152: the sage's NEW name, one wide key */
+        nw.over = L->c[TC_ZOOM].over;
+        strcpy(nw.label, "NEW");
+        L->c[TC_KEY0 + 9] = nw;
+    } else if (keys == TK_YN) {                         /* Y / N alone: two big keys */
         y.over = n.over = L->c[TC_ZOOM].over;
         strcpy(y.label, "Y"); strcpy(n.label, "N");
         L->c[TC_KEY0 + 9] = y; L->c[TC_KEY0 + 10] = n;
@@ -326,14 +331,24 @@ static void strip_dress(Touch *t)
 static void relabel(Touch *t)
 {
     strip_dress(t);
-    if (!t->dialog) return;
+    TouchCtl *c = t->L.c;
+    const int lb = sizeof c[0].label - 1;
+    if (!t->dialog) {
+        if (t->labels == TL_PICKBACK) {          /* #152: the sage's name box */
+            strncpy(c[TC_SWORD].label, "PICK", lb); strncpy(c[TC_MAGIC].label, "BACK", lb);
+            if (c[TC_ITEMS].w > 0) strncpy(c[TC_ITEMS].label, "OK", lb);
+        }
+        return;
+    }
     static const struct { int id; const char *s; } d[] = {
         { TC_ESC, "CANCEL" }, { TC_ITEMS, "OK" }, { TC_SWORD, "PICK" }, { TC_MAGIC, "DEL" }, { TC_COMBO, "" }, { TC_JUMP, "" } };
     for (unsigned i = 0; i < sizeof d / sizeof d[0]; i++) {
-        strncpy(t->L.c[d[i].id].label, d[i].s, sizeof t->L.c[0].label - 1);
+        strncpy(c[d[i].id].label, d[i].s, lb);
     }
-    t->L.c[TC_COMBO].icon = TI_NONE;
-    t->L.c[TC_COMBO].sub[0] = 0;
+    c[TC_COMBO].icon = TI_NONE;
+    c[TC_COMBO].sub[0] = 0;
+    if (t->labels == TL_YESNO) { strncpy(c[TC_SWORD].label, "YES", lb); strncpy(c[TC_MAGIC].label, "NO", lb); }
+    else if (t->labels == TL_OKBACK) { strncpy(c[TC_SWORD].label, "OK", lb); strncpy(c[TC_MAGIC].label, "BACK", lb); }
 }
 
 void touch_resize(Touch *t, int w, int h)
@@ -378,10 +393,17 @@ void touch_set_modern(Touch *t, int on)
 }
 void touch_set_keys(Touch *t, int keys)
 {
-    keys &= TK_DIGITS | TK_YN;
+    keys &= TK_DIGITS | TK_YN | TK_NEW;
     if (keys == t->keys) return;
     t->keys = keys;
     if (t->modern) relayout(t);
+}
+void touch_set_labels(Touch *t, int style)
+{
+    if (style < TL_CLASSIC || style > TL_PICKBACK) style = TL_CLASSIC;
+    if (style == t->labels) return;
+    t->labels = style;
+    relayout(t);                                /* the labels back as laid out, then this style's */
 }
 void touch_set_speed(Touch *t, int digit)
 {
@@ -473,7 +495,8 @@ void touch_finger_down(Touch *t, long long id, int x, int y)
         if (t->nev) { t->ev[t->nev - 1].x = x; t->ev[t->nev - 1].y = y; }
         break;
     default:
-        if (f->ctl >= TC_KEY0 && f->ctl < TC_KEY0 + TC_NKEYS) push(t, TEV_CHAR, t->L.c[f->ctl].label[0]);
+        if (f->ctl == TC_KEY0 + 9 && t->modern && t->keys == TK_NEW) push(t, TEV_NEWNAME, 0);   /* #152: NEW, not an 'N' */
+        else if (f->ctl >= TC_KEY0 && f->ctl < TC_KEY0 + TC_NKEYS) push(t, TEV_CHAR, t->L.c[f->ctl].label[0]);
         break;
     }
 }
@@ -777,7 +800,7 @@ static void signature(const Touch *t, int sig[16])
     for (int i = 0; i < TC_COUNT && i < 31; i++) if (touch_ctl_down(t, i)) mask |= 1 << i;
     touch_knob(t, &kx, &ky);
     int v[16] = { L->win_w, L->win_h, L->cx, L->cy, L->cw, L->ch, t->size, t->dialog, t->zoom_lit, mask, kx, ky,
-                  L->overlay, L->panel, 1000 + 100 * t->modern + 10 * t->keys + t->speed_digit, 0 };   /* [15] stays 0: touch_invalidate */
+                  L->overlay, L->panel, 10000 * t->labels + 1000 + 100 * t->modern + 10 * t->keys + t->speed_digit, 0 };   /* [15] stays 0: touch_invalidate */
     memcpy(sig, v, sizeof v);
 }
 

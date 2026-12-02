@@ -107,8 +107,15 @@ const char *touch_mode_name(int mode);          /* "auto" / "on" / "off" (the in
 /* TEV_TAP: a finger came down on no control (x, y = window pixel) */
 enum { TEV_NONE = 0, TEV_ESC, TEV_ITEMS, TEV_QSAVE, TEV_QLOAD, TEV_CHAR, TEV_TAP,
        TEV_MENU, TEV_MAP, TEV_SPEED, TEV_ZOOM,
-       TEV_SPEED_DN, TEV_SPEED_UP };           /* Modern UI (#145): the strip's - / + */
-enum { TK_DIGITS = 1, TK_YN = 2 };       /* touch_set_keys: what a prompt reads */
+       TEV_SPEED_DN, TEV_SPEED_UP,             /* Modern UI (#145): the strip's - / + */
+       TEV_NEWNAME };                          /* Modern UI (#152): the strip's NEW, the sage's default name */
+enum { TK_DIGITS = 1, TK_YN = 2,         /* touch_set_keys: what a prompt reads */
+       TK_NEW = 4 };                     /* ...one wide NEW key (TEV_NEWNAME), alone */
+/* touch_set_labels: what SWORD / MAGIC (and the dialog's OK / CANCEL pills) say under Modern UI (#152) */
+enum { TL_CLASSIC = 0,                   /* as before: in a dialog PICK / DEL */
+       TL_YESNO,                         /* Sure?(Y/N): YES / NO */
+       TL_OKBACK,                        /* a list or a digit: OK / BACK */
+       TL_PICKBACK };                    /* the sage's name box (not a dialog): PICK / BACK, ENTER reads OK */
 typedef struct { int kind; char ch; int x, y; } TouchEvent;
 
 #define TOUCH_MAX_FINGERS 10
@@ -133,6 +140,7 @@ typedef struct {
     int         zoom_lit;                /* the Z key shows the zoom is on (drawing only) */
     int         modern;                  /* Modern UI (#152): the strip below, the SPD pill is ZOOM */
     int         keys;                    /* ...TK_* the game is prompting for right now (0: none) */
+    int         labels;                  /* ...TL_*: what SWORD / MAGIC do in the prompt that is up */
     int         speed_digit;             /* ...the speed the strip shows, the F9 digit 0..9 */
     void       *cache;                   /* SDL: an SDL_Texture * holding the drawn controls, redrawn only */
     int         cache_sig[16];           /* ...when this signature of what they show changes */
@@ -171,6 +179,10 @@ void touch_set_zoom_lit(Touch *t, int on);
  * itself always lays out Z and the digits; these only regroup those cells. */
 void touch_set_modern(Touch *t, int on);
 void touch_set_keys(Touch *t, int keys);
+/* TK_NEW alone: one wide NEW key over the strip (TEV_NEWNAME).  touch_set_labels (Modern UI's
+ * prompts, #152): TL_YESNO / TL_OKBACK relabel a dialog's SWORD / MAGIC, TL_PICKBACK relabels
+ * SWORD / MAGIC / ENTER outside one (the sage's name box); TL_CLASSIC is the old labels. */
+void touch_set_labels(Touch *t, int style);
 void touch_set_speed(Touch *t, int digit);
 
 /* A finger touched down / moved / lifted at window pixel (x, y).  Ignored while
