@@ -1033,13 +1033,27 @@ static void check_status_menu(Game *g)
     SFX_SET(g->sfx_request, 0x0B);                                               /* 728C */
     g->menu_result = (uint8_t)status_run_fight(g);
     if (g->menu_result == 8) {                                           /* 729C -> 99E0 */
-        g->cur_map = g->town_map ? g->town_map : 0x81;
+        g->cur_map = game_feather_map(g);
         if (g->on_town && g->on_town(g, g->cur_map & 0x7F, -1, 0)) return;
     }
     g->menu_debounce = 0xFF;                                             /* 72BA */
     g->btn1_edge = g->btn2_edge = 0;                                     /* 72C2/72C7 */
     g->msg_box = 0; g->msg_timer = 0;                                    /* 72CC/72D1 */
     frame(g);                                                            /* 72D6: jmp 6F9B, a whole frame more */
+}
+
+uint8_t game_feather_map(const Game *g)
+{
+    uint8_t ret = g->town_map ? g->town_map : 0x81;                     /* 99E5: mov ah,[C5] / 99E9: mov [C4],ah */
+    /* #150, port option: kenjpro sets bit 0x80 >> (town-1) of [E5] when a sage is
+     * first spoken to (AC28..ACAA, by [C006]); the lowest set bit is the furthest
+     * town whose sage the hero has met.  The ending's [C5] = 0x80 (99B4) stands. */
+    if (g->fix_feather && !g->jashiin_defeated) {
+        uint8_t sages = g->page[0xE5];
+        for (int town = 8; town >= 1; town--)
+            if (sages & (0x80 >> (town - 1))) return (uint8_t)(0x80 | town);
+    }
+    return ret;
 }
 
 /* 62DB: main-loop variant while on a ladder */

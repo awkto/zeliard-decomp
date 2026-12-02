@@ -237,6 +237,23 @@ static void t_potions(void)
     CHECK(drink(7) == 8, "the Kioku Feather leaves 8 in menu_result");
     CHECK(ST.done, "... and returns straight out of the overlay");
     CHECK(ST.menu_result == 8, "menu_result [FF4B] = 8");
+
+    /* fight.bin 99E5: the Feather sends the hero to [C5], which only the ending
+     * writes, so the original always lands in Muralla whatever sages he has met */
+    fresh_player();
+    G.page[P_SAGES] = 0xE0;                             /* Marid, Yasmin, Hajjar */
+    CHECK(G.town_map == 0x81 && game_feather_map(&G) == 0x81, "the original: the Feather goes to [C5] = Muralla (%02x)", game_feather_map(&G));
+    /* #150 fix_feather: the furthest town whose sage bit is set */
+    G.fix_feather = 1;
+    CHECK(game_feather_map(&G) == 0x83, "fix_feather: Bosque, Hajjar's town (%02x)", game_feather_map(&G));
+    G.page[P_SAGES] = 0x40;
+    CHECK(game_feather_map(&G) == 0x82, "fix_feather: Satono alone (%02x)", game_feather_map(&G));
+    G.page[P_SAGES] = 0xFF;
+    CHECK(game_feather_map(&G) == 0x88, "fix_feather: all eight sages -> Pureza (%02x)", game_feather_map(&G));
+    G.page[P_SAGES] = 0x00;
+    CHECK(game_feather_map(&G) == 0x81, "fix_feather, no sage met yet: [C5] (%02x)", game_feather_map(&G));
+    G.page[P_SAGES] = 0xC0; G.jashiin_defeated = 0xFF; G.town_map = 0x80;
+    CHECK(game_feather_map(&G) == 0x80, "fix_feather after the ending: the 99B4 castle stands (%02x)", game_feather_map(&G));
 }
 
 /* ------------------------------------------------ selecting and equipping */

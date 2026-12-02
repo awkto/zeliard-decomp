@@ -290,12 +290,12 @@ static void t_autoatk(void)
 
 /* ------------------------------------------------------- the in-game menu (#139) */
 /* A fake front end: a few settings as plain ints, an action log. */
-static struct { int filter, zoom, wide, split, music, speed, tsize, haptics, quit, saved, load_slot, map_ok, acts; char last[32]; } fh;
+static struct { int filter, zoom, wide, split, feather, music, speed, tsize, haptics, quit, saved, load_slot, map_ok, acts; char last[32]; } fh;
 static int fh_get(void *c, int id, int arg)
 {
     (void)c; (void)arg;
     switch (id) {
-    case MI_FILTER: return fh.filter; case MI_ZOOM: return fh.zoom; case MI_WIDE: return fh.wide; case MI_SPLIT: return fh.split;
+    case MI_FILTER: return fh.filter; case MI_ZOOM: return fh.zoom; case MI_WIDE: return fh.wide; case MI_SPLIT: return fh.split; case MI_FIX_FEATHER: return fh.feather;
     case MI_MUSIC: return fh.music; case MI_SPEED: return fh.speed; case MI_TOUCH_SIZE: return fh.tsize; case MI_TOUCH_HAPTICS: return fh.haptics;
     default: return 0;
     }
@@ -304,7 +304,7 @@ static void fh_set(void *c, int id, int arg, int v)
 {
     (void)c; (void)arg;
     switch (id) {
-    case MI_FILTER: fh.filter = v; break; case MI_ZOOM: fh.zoom = v; break; case MI_WIDE: fh.wide = v; break; case MI_SPLIT: fh.split = v; break;
+    case MI_FILTER: fh.filter = v; break; case MI_ZOOM: fh.zoom = v; break; case MI_WIDE: fh.wide = v; break; case MI_SPLIT: fh.split = v; break; case MI_FIX_FEATHER: fh.feather = v; break;
     case MI_MUSIC: fh.music = v; break; case MI_SPEED: fh.speed = v; break; case MI_TOUCH_SIZE: fh.tsize = v; break; case MI_TOUCH_HAPTICS: fh.haptics = v; break;
     default: break;
     }
@@ -411,6 +411,19 @@ static void t_menu(void)
     menu_nav(&m, &FH, MN_LEFT);
     ck(fh.speed == 1, "Left on a slider steps it down (not Back)");
     menu_nav(&m, &FH, MN_BACK);
+    /* #150: the Fixes page (#144), after Game: the Kioku Feather toggle, off, through the host */
+    ck(row_of(&m, "Fixes") == row_of(&m, "Game") + 1, "the main page has Fixes right after Game");
+    goto_row(&m, "Fixes"); menu_nav(&m, &FH, MN_OK);
+    {
+        int ff = row_of(&m, "Feather to last sage");
+        ck(menu_page(&m) == MP_FIXES && !strcmp(menu_page_title(MP_FIXES), "Fixes") && ff == 0 && m.nrows == 2 && m.row[ff].v == 0,
+           "Fixes: the Feather to last sage toggle (off) and Back");
+        menu_nav(&m, &FH, MN_OK);
+        ck(fh.feather == 1 && m.row[ff].v == 1, "Enter turns the feather fix on through the host");
+        menu_nav(&m, &FH, MN_OK);
+        ck(fh.feather == 0, "...and off again");
+    }
+    menu_nav(&m, &FH, MN_BACK);
     /* Controls: the key reference from the host, no touch rows on the desktop */
     goto_row(&m, "Controls"); menu_nav(&m, &FH, MN_OK);
     ck(m.nrows == 4 && !strcmp(m.row[1].label, "Action 1") && !strcmp(m.row[1].value, "Key 1"), "the desktop's Controls page is the key list (+ Back)");
@@ -510,6 +523,12 @@ static void t_menu(void)
     config_render(&c, buf, sizeof buf);
     ck(strstr(buf, "split_step=1\n") != NULL, "split_step=1 is written back");
     { Config z; config_init(&z); config_parse(&z, "split_step=off\n"); ck(z.split_step == 0, "split_step=off is 0"); }
+    /* #150: fix_feather, a boolean, unset (off) by default and not written until set */
+    ck(c.fix_feather == -1 && strstr(buf, "fix_feather") == NULL, "fix_feather starts unset and is not written");
+    ck(config_set(&c, "fix_feather", "on") == 1 && c.fix_feather == 1 && config_set(&c, "fix_feather", "2") == 0 && c.fix_feather == 1,
+       "fix_feather is a boolean");
+    config_render(&c, buf, sizeof buf);
+    ck(strstr(buf, "fix_feather=1\n") != NULL, "fix_feather=1 is written back");
 }
 
 int main(void)

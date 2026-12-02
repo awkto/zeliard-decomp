@@ -313,6 +313,8 @@ struct Game {
     uint8_t  entry_face;
     char     player_name[9];        /* FF6C..FF73: the NAME.USR base name */
     uint8_t  town_map;              /* [C5] the town to return to, default 0x81 = Muralla */
+    uint8_t  fix_feather;           /* port option (#150, off = the original): the Kioku Feather goes to the
+                                     * furthest sage spoken to instead of [C5]; see game_feather_map() */
     uint8_t  cur_map;               /* [C4] */
     uint8_t  jashiin_defeated;      /* [49] */
     TownFn   on_town;
@@ -381,6 +383,11 @@ void game_init(Game *g, const Map *m, const Tileset *t);
 /* place the hero's top-left at map (col,row): the fight.bin entry model
  * (scroll_col = col-16, scroll_row = (row - row_bias) & 63, hero on screen (12, row_bias)) */
 void game_place(Game *g, int col, int row, int face_left);
+/* fight.bin 729C -> 99E0: the map the Kioku Feather sends the hero to.  The
+ * original reads [C5], which nothing but the ending ever writes, so it is
+ * always Muralla (0x81).  With g->fix_feather (#150) it is the town of the
+ * last sage in game order whose [E5] bit is set; [C5] when none is. */
+uint8_t game_feather_map(const Game *g);
 void c000_load(Game *g);
 void game_ring_refill(Game *g);    /* 6C98 */          /* Game.c000: write the old records back, load g->map over it */
 void game_town_entry_reset(Game *g);   /* 79DC: fight.bin's locals on the way in from town */

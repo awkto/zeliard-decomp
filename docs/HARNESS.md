@@ -665,7 +665,8 @@ door into the [E6] room) cover it.
 dissolve and the sage's death entry (`6191`) are diffed from the `dsv_*.png` files above, the music fade aside (the
 music state is not a trace field); `drug_buy`, `bank_*`, `omoya_wait`, `sage_*`, `death_sage` cover them, every
 scenario that leaves a town by a cave mouth covers `7033`, the deaths cover `99A8`, and `feather_dissolve` covers the
-Kioku Feather's `A5A9`.  An oracle built before #117 writes none: rebuild it
+Kioku Feather's `A5A9`.  `feather_satono` (#150) uses the Feather off Satono's edge with two sages met and
+pins its destination: the original's `[C5]`, Muralla.  An oracle built before #117 writes none: rebuild it
 (`tools/harness/build-oracle.sh`).
 **Scenarios that end in a cutscene (`# ends: stall`).**  The oracle writes a boundary only at the
 sites of section 1 (and the ending's `end:wait`, §6), so a script that ends in a cutscene without

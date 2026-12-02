@@ -17,6 +17,7 @@ static const MenuItem p_main[] = {
     { MK_SUBMENU, MI_NONE,      0, "Display",       MP_DISPLAY,  0, 0, 0, 0, NULL, NULL },
     { MK_SUBMENU, MI_NONE,      0, "Audio",         MP_AUDIO,    0, 0, 0, 0, NULL, NULL },
     { MK_SUBMENU, MI_NONE,      0, "Game",          MP_GAME,     0, 0, 0, 0, NULL, NULL },
+    { MK_SUBMENU, MI_NONE,      0, "Fixes",         MP_FIXES,    0, 0, 0, 0, NULL, NULL },
     { MK_SUBMENU, MI_NONE,      0, "Controls",      MP_CONTROLS, 0, 0, 0, 0, NULL, NULL },
     { MK_ACTION,  MI_MAP,       0, "Map",           0,           0, 0, 0, 0, "M", NULL },
     { MK_SUBMENU, MI_NONE,      0, "Quit",          MP_QUIT,     0, 0, 0, 0, "Q", NULL },
@@ -76,6 +77,11 @@ static const MenuItem p_game[] = {
     { MK_INFO,   MI_TEXT,  0, "Fast-forward",  0, 0, 0, 0, M, NULL, "hold FF" },
     { MK_BACK,   MI_NONE,  0, "Back",          0, 0, 0, 0, 0, "Esc", NULL },
 };
+/* #144: the original's own bugs, each fixed only when asked for (off = the original) */
+static const MenuItem p_fixes[] = {
+    { MK_TOGGLE, MI_FIX_FEATHER, 0, "Feather to last sage", 0, 0, 1, 1, 0, NULL, NULL },
+    { MK_BACK,   MI_NONE,        0, "Back",                 0, 0, 0, 0, 0, "Esc", NULL },
+};
 static const MenuItem p_controls[] = {
     { MK_CHOICE,   MI_TOUCH_MODE,    0, "Touch controls",     0, 0,  2,  1, M, NULL, NULL },
     { MK_SLIDER,   MI_TOUCH_SIZE,    0, "Size",               0, 50, 200, 10, M, NULL, NULL },
@@ -98,6 +104,7 @@ static const struct { const MenuItem *it; int n; const char *title; } pages[MP_C
     [MP_GAME]     = { p_game,     N(p_game),     "Game" },
     [MP_CONTROLS] = { p_controls, N(p_controls), "Controls" },
     [MP_QUIT]     = { p_quit,     N(p_quit),     "Quit the game?" },
+    [MP_FIXES]    = { p_fixes,    N(p_fixes),    "Fixes" },
 };
 
 const MenuItem *menu_items(int page, int *n)

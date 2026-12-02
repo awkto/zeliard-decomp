@@ -205,6 +205,7 @@ typedef struct {
      * keep presenting, sm_gap_ms the least time between two such presents (the display period) */
     int smooth, sm_live;
     int split;                          /* #143 split step (opt-in, presentation only): a step in two pictures, see split_out */
+    int fix_feather;                    /* #150 (opt-in, gameplay): the Kioku Feather goes to the furthest sage met, see game_feather_map */
     /* #126 the wide (16:10) cavern view, opt-in, presentation only: `wide` is the setting (W), wfb the
      * 384x200 (up to 592x280 at the zoom-out levels) screen it is composed in (render_frame_view + the HUD
      * band of fb), tex_w/tex_h the size of `tex`, which follows the picture (320x200 for everything but a
@@ -1112,6 +1113,16 @@ static void split_set(App *a, int on)
     statekeys_osd(&a->sk, "SPLIT STEP: %s", a->split ? "ON" : "OFF");
     PREFS_CHANGED(a);
 }
+
+/* #150 the Kioku Feather fix (the menu's Fixes row; --fix-feather, fix_feather= in the config): applies live */
+static void fix_feather_set(App *a, int on)
+{
+    a->fix_feather = on != 0;
+    a->sh.g.fix_feather = (uint8_t)a->fix_feather;
+    fprintf(stderr, "[game] Kioku Feather to the last sage: %s\n", a->fix_feather ? "on" : "off");
+    statekeys_osd(&a->sk, "FEATHER TO LAST SAGE: %s", a->fix_feather ? "ON" : "OFF");
+    PREFS_CHANGED(a);
+}
 #endif
 
 /* F1 / F2 (STICK's own hotkeys): music and sound effects on / off */
@@ -1298,6 +1309,7 @@ static int mh_get(void *ctx, int id, int arg)
     case MI_WIDE:          return a->wide;
     case MI_SMOOTH:        return a->smooth;
     case MI_SPLIT:         return a->split;
+    case MI_FIX_FEATHER:   return a->fix_feather;
     case MI_FULLSCREEN:    return a->fullscreen;
     case MI_MUSIC:         return music_on;
     case MI_SFX:           return sfx_on;
@@ -1322,6 +1334,7 @@ static void mh_set(void *ctx, int id, int arg, int v)
     case MI_WIDE:       if ((v != 0) != (a->wide != 0)) wide_toggle(a); break;
     case MI_SMOOTH:     smooth_set(a, v); break;
     case MI_SPLIT:      split_set(a, v); break;
+    case MI_FIX_FEATHER: fix_feather_set(a, v); break;
     case MI_FULLSCREEN: if ((v != 0) != (a->fullscreen != 0)) toggle_fullscreen(a); break;
     case MI_ASPECT:     aspect_set(a, v); break;
     case MI_VIDEO:      a->video_next = v == a->video ? -1 : v;            /* the driver is chosen at start-up */
@@ -2109,6 +2122,8 @@ static void usage(void)
         "                also glide at their own pace), 3 soft (everything eases onto its cell early in the step); T cycles them\n"
         "  --split-step  show each cavern / town step in two pictures a display refresh apart, the scenery first and the\n"
         "                sprites with the second, as the DOSBox builds do (presentation only; split_step= in the config)\n"
+        "  --fix-feather the Kioku Feather returns the hero to the furthest sage he has spoken to, not always to Muralla\n"
+        "                as the original does (gameplay change, off by default; fix_feather= in the config, the menu's Fixes page)\n"
         "  --video M   render through one of the five original drivers:\n"
         "              mcga (default) cga cga2 ega hgc tandy — the RESOURCE.CFG\n"
         "              `videoDrv` set, at each driver's own screen size\n"
@@ -2121,6 +2136,7 @@ static void usage(void)
         "  --potions L comma list of drug ids 0..7 into the five [A6..AA] slots (Enter -> USE:)\n"
         "  --magic S[=N]  select spell S (1..7) with N charges (max too), marked learned\n"
         "  --spells L  comma list of spell numbers 1..7 to mark learned at [BB..C1]\n"
+        "  --sages HH  the sage bits [E5], hex: 80 Marid (Muralla) .. 01 Indihar (Pureza)\n"
         "  --name NAME the NAME.USR the sage's \"Record Experience\" writes\n"
         "  --load NAME restore NAME.USR (town.bin 7592) before starting; the page's\n"
         "              [C4] picks the town and [80]/[83] the column\n"
@@ -3460,6 +3476,7 @@ static void config_capture(Config *c, const App *a, const char *dir, int backend
     c->smooth = a->smooth;
     c->wide = a->wide;
     c->split_step = a->split;
+    c->fix_feather = a->fix_feather;
     snprintf(c->video, sizeof c->video, "%s", video_mode_name(a->video_next >= 0 ? a->video_next : a->video));   /* #139: a menu pick is for the next start */
     snprintf(c->filter, sizeof c->filter, "%s", present_filter_name(a->filter));
     snprintf(c->aspect, sizeof c->aspect, "%s", a->square ? "1:1" : "4:3");
@@ -3545,6 +3562,7 @@ int main(int argc, char **argv)
     int dbg_sword = -1, dbg_shield = -1, dbg_level = -1, dbg_life = -1;
     long dbg_exp = -1, dbg_gold = -1, dbg_keys = -1, dbg_bank = -1, dbg_worn = -1;
     const char *dbg_potions = NULL, *dbg_spells = NULL, *cave_poke = NULL;
+    int dbg_sages = -1;
     int dbg_magic_sel = 0, dbg_magic_n = 0;
     const char *save_name = "ZELIARD", *load_name = NULL, *save_now = NULL;
     const char *sync_action = NULL, *sync_key_opt = NULL, *sync_base_opt = NULL;   /* #55 */
@@ -3563,7 +3581,7 @@ int main(int argc, char **argv)
     /* #42: which settings the command line named, so the config can fill in
      * only the rest (a flag always wins). */
     int have_scale = 0, have_fullscreen = 0, have_zoom = 0, have_smooth = 0, have_wide = 0, have_video = 0, have_filter = 0,
-        have_aspect = 0, have_music = 0, have_speaker = 0, have_split = 0;
+        have_aspect = 0, have_music = 0, have_speaker = 0, have_split = 0, have_fix_feather = 0;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--dir") && i + 1 < argc) dir = argv[++i];
         else if (!strcmp(argv[i], "--map") && i + 1 < argc) { map_idx = (int)strtol(argv[++i], NULL, 0); explicit_start = 1; }
@@ -3601,6 +3619,7 @@ int main(int argc, char **argv)
 #endif
         }                    /* test only: log every smooth present to stderr (#131) */
         else if (!strcmp(argv[i], "--split-step")) { a.split = 1; have_split = 1; }   /* #143: a step in two pictures, scenery first */
+        else if (!strcmp(argv[i], "--fix-feather")) { a.fix_feather = 1; have_fix_feather = 1; }   /* #150: the Kioku Feather goes to the last sage */
         else if (!strcmp(argv[i], "--wide")) { a.wide = 1; have_wide = 1; }       /* the 16:10 cavern view (W toggles, #126) */
         /* the drivers all drew for a 4:3 monitor, so their pixels are not
          * square; --aspect 1:1 turns the correction off for pixel-peeping
@@ -3646,6 +3665,11 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--worn") && i + 1 < argc) dbg_worn = atol(argv[++i]);
         else if (!strcmp(argv[i], "--potions") && i + 1 < argc) dbg_potions = argv[++i];
         else if (!strcmp(argv[i], "--spells") && i + 1 < argc) dbg_spells = argv[++i];
+        else if (!strcmp(argv[i], "--sages") && i + 1 < argc) {        /* [E5], hex (#150) */
+            char *e; const char *v = argv[++i]; long n = strtol(v, &e, 16);
+            if (*e || e == v || n < 0 || n > 0xFF) { fprintf(stderr, "--sages %s: want a hex byte\n", v); return 2; }
+            dbg_sages = (int)n;
+        }
         else if (!strcmp(argv[i], "--cave") && i + 1 < argc) cave_poke = argv[++i];
         else if (!strcmp(argv[i], "--magic") && i + 1 < argc) {     /* SEL=COUNT: select spell SEL, COUNT charges */
             const char *v = argv[++i];
@@ -3721,6 +3745,7 @@ int main(int argc, char **argv)
         if (!have_smooth && cfg.smooth >= 0) a.smooth = cfg.smooth < SMOOTH_MODES ? cfg.smooth : SMOOTH_CAMERA;
         if (!have_wide && cfg.wide >= 0) a.wide = cfg.wide;
         if (!have_split && cfg.split_step >= 0) a.split = cfg.split_step;
+        if (!have_fix_feather && cfg.fix_feather >= 0) a.fix_feather = cfg.fix_feather;
         if (!have_video && cfg.video[0])   { int m = video_mode_by_name(cfg.video); if (m >= 0) a.video = m; }
         if (!have_filter && cfg.filter[0]) { int f = present_filter_by_name(cfg.filter); if (f >= 0) a.filter = f; }
         if (!have_aspect && cfg.aspect[0]) a.square = !strcmp(cfg.aspect, "1:1") || !strcmp(cfg.aspect, "square");
@@ -3882,6 +3907,7 @@ int main(int argc, char **argv)
     if (shell_init(sh, gdir, map_idx)) return 1;
     Game *g = &sh->g;
     if (a.trace_f) g->harness_rng = 1;                                  /* HARNESS §3: no +20 stir */
+    g->fix_feather = (uint8_t)a.fix_feather;                            /* #150: off unless --fix-feather (or fix_feather=1 when not headless) */
     {   /* #126 step 4, debug only (not a player setting, not in --help): ZEL_RING_EXTRA=E runs every cavern map
          * that is wide enough with a ring of 36 + 2E columns (game_wide_for_map).  The trace is the original's
          * 36-column E000, so --trace forces 0 (ZEL_RING_EXTRA=0 with --trace is the "forced, E = 0" check of
@@ -3957,6 +3983,7 @@ int main(int argc, char **argv)
         g->magic_count[k] = g->magic_max[k] = (uint8_t)dbg_magic_n;
         g->page[0xAB + k] = g->page[0xB4 + k] = (uint8_t)dbg_magic_n; g->page[0xBB + k] = 0xFF;
     }
+    if (dbg_sages >= 0) g->page[0xE5] = (uint8_t)dbg_sages;             /* --sages: kenjpro's first-visit bits */
     for (int f = 0; f < nflags; f++) {                                   /* --flag */
         g->page[flag_at[f]] = flag_val[f];
         if (flag_at[f] == 0x49) g->jashiin_defeated = flag_val[f];

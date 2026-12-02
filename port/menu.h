@@ -25,7 +25,9 @@
 enum { MK_ACTION = 0, MK_TOGGLE, MK_CHOICE, MK_SLIDER, MK_SUBMENU, MK_BACK, MK_INFO, MK_INFOLIST };
 
 enum {
-    MP_MAIN = 0, MP_SAVE, MP_LOAD, MP_DISPLAY, MP_AUDIO, MP_GAME, MP_CONTROLS, MP_QUIT, MP_COUNT
+    MP_MAIN = 0, MP_SAVE, MP_LOAD, MP_DISPLAY, MP_AUDIO, MP_GAME, MP_CONTROLS, MP_QUIT,
+    MP_FIXES,                           /* #144: opt-in fixes of the original's own bugs (gameplay, off by default) */
+    MP_COUNT
 };
 
 enum {                                  /* what a row is bound to (the host's switch) */
@@ -37,6 +39,7 @@ enum {                                  /* what a row is bound to (the host's sw
     MI_TOUCH_MODE, MI_TOUCH_SIZE, MI_TOUCH_OPACITY,
     MI_TOUCH_HAPTICS, MI_ORIENTATION,   /* mobile (#139 step 2): vibrate on press; portrait / landscape */
     MI_SPLIT,                           /* #143: split step (a step in two pictures, scenery first) */
+    MI_FIX_FEATHER,                     /* #150: the Kioku Feather goes to the last sage */
     MI_KEYS,                            /* MK_INFOLIST: the key reference (host rows) */
     MI_TEXT,                            /* MK_INFO: a fixed line of text */
     MI_COUNT

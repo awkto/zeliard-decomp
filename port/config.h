@@ -41,6 +41,7 @@ typedef struct Config {
     int  smooth;                        /* T state (smooth scrolling, #127, #138): the mode 0..3 (off, camera, full, soft); -1 = unset */
     int  wide;                          /* W state (the 16:10 cavern view, #126): 0/1; -1 = unset */
     int  split_step;                    /* split step (#143: a step in two pictures, scenery first): 0/1; -1 = unset (off) */
+    int  fix_feather;                   /* #150 fix: the Kioku Feather goes to the last sage, not Muralla: 0/1; -1 = unset (off) */
     char aspect[CONFIG_STR_MAX];        /* 4:3 / 1:1; "" = unset */
     int  music;                         /* F1 state; -1 = unset, 0 = off, 1 = on */
     int  sfx;                           /* F2 state; -1 = unset */

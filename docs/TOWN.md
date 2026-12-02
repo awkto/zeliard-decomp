@@ -448,7 +448,9 @@ gf*.bin + fight.bin set at (BASE+2000):9000 and jumps to `[6002]` = fight.bin en
 **Cavern → town** (fight.bin 72D9, `menu_result [FF4B] == 8`, or death 99AD): the same swap with
 `jmp [6000]` = `town_entry_from_fight`.  fight.bin leaves `[C4]` = the town map, the score at
 arena:3000 and `[E8]` on death; town.bin then runs the walk-in (underground towns) or the sage's
-death text.  `[C5]` (town_map, default 0x81) is the map the hero is sent back to.
+death text.  `[C5]` (town_map, default 0x81) is the map the hero is sent back to.  Only
+the ending writes it (99B4), so in practice both the death return and the Kioku Feather go
+to Muralla for the whole game (§12, #150).
 
 **Doorway to the past** (prmp col 294, dest 0xFF, 6F77): first use prints script 0 ("Fooled
 again!…Taste the past") and sets `[45] |= 0x80`; then `[C4] = 0x86` (Dorado), MMAN.GRP, waits for
@@ -669,6 +671,17 @@ return addresses are pushed — `A5B4` `potion_epilogue` (repaint the row) and
   overlay after `music_fade [FF24] = 8`, a 120-tick wait, `vid_dissolve [2040]`
   and `int 60h AX=1` (stop the music).  fight.bin sees `[FF4B] == 8` and warps
   to `[C5]` (§9).  In town nothing reads `[FF4B]`, so it only fades the screen.
+  **It never reaches "the last sage" (#150).**  `[C5]` is read once, at fight.bin
+  `99E5` (`mov ah,[C5]` / `99E9 mov [C4],ah`, shared by the death return), and
+  written once, at `99B4` (`mov byte [C5],80`, the ending's castle).  No other
+  code in any overlay, GAME.BIN or the kernel touches it (a byte search of every
+  code image for a `C5 00` operand finds only those two), and kenjpro marks a sage
+  only in `[E5]` (`AC28..ACAA`, by `[C006]`).  So `[C5]` keeps STDPLY's `81` for
+  the whole game, a `.usr` carries that `81` too, and the Feather always lands in
+  Muralla, Marid's town, wherever the hero is and whichever sages he has met.
+  The harness confirms it against the original (`feather_satono`: Marid and Yasmin
+  met, the Feather used off Satono's edge, the oracle arrives in Muralla).  The
+  port keeps this; `--fix-feather` (port/README.md) is an opt-in fix.
 
 After any other effect the pushed `potion_epilogue` A5B4 erases the cursor,
 clears the icon strip (`x4 0x0E, y 0x83, 0x1E×0x10`), forces `n_potions` to at
