@@ -183,6 +183,8 @@ typedef struct {
     int      pf_w, pf_h;                /* the last picture size present_frame drew, so the viewer can redraw under itself */
     Uint64   pres_pc;                   /* #143: when the last present began (SDL_GetPerformanceCounter) */
     double   disp_ms;                   /* #143: the display's refresh period, ms (60 Hz when SDL does not say) */
+    int      split_now;                 /* ...this picture is to go out in two (set by the step for its next cavern_draw / town_draw) */
+    int      split_pend;                /* ...the full picture is in a->tex and goes out one display refresh after the first */
 #ifdef ZEL_MENU
     MenuUI   menu;                      /* #139: the in-game menu; up exactly while paused by Esc / Back / Start */
     MenuHost menu_host;
@@ -202,6 +204,7 @@ typedef struct {
      * on screen now, sm_live is set while the current step is still sliding and frame_wait should
      * keep presenting, sm_gap_ms the least time between two such presents (the display period) */
     int smooth, sm_live;
+    int split;                          /* #143 split step (opt-in, presentation only): a step in two pictures, see split_out */
     /* #126 the wide (16:10) cavern view, opt-in, presentation only: `wide` is the setting (W), wfb the
      * 384x200 (up to 592x280 at the zoom-out levels) screen it is composed in (render_frame_view + the HUD
      * band of fb), tex_w/tex_h the size of `tex`, which follows the picture (320x200 for everything but a
@@ -1099,6 +1102,18 @@ static void smooth_set(App *a, int mode)
     PREFS_CHANGED(a);
 }
 
+#ifdef ZEL_MENU
+/* #143 split step (the menu's Display row; --split-step, split_step= in the config): presentation only, applies live */
+static void split_set(App *a, int on)
+{
+    a->split = on != 0;
+    a->split_now = a->split_pend = 0;
+    fprintf(stderr, "[video] split step: %s\n", a->split ? "on" : "off");
+    statekeys_osd(&a->sk, "SPLIT STEP: %s", a->split ? "ON" : "OFF");
+    PREFS_CHANGED(a);
+}
+#endif
+
 /* F1 / F2 (STICK's own hotkeys): music and sound effects on / off */
 static void music_set(App *a, int on) { music_on = on != 0; audio_music_enable(music_on); PREFS_CHANGED(a); }
 static void sfx_set(App *a, int on)   { sfx_on = on != 0; audio_sfx_enable(sfx_on); PREFS_CHANGED(a); }
@@ -1124,11 +1139,11 @@ static void present_frame(App *a, int sw, int sh)
 /* #143: put the picture already in a->tex on screen again, with the controls, OSD and map viewer as they are NOW.
  * Nothing of the game is redrawn and the fast-forward count is not touched, so the engine cannot tell; this is
  * what lets a finger on the stick show within one display refresh instead of at the next game step. */
-static void present_hold(App *a)
+static void present_hold(App *a, int dump)
 {
     int z = a->zoomable;
     a->zoomable = a->pf_zoom;
-    present_out(a, a->pf_w, a->pf_h, 0);
+    present_out(a, a->pf_w, a->pf_h, dump);
     a->zoomable = z;
 }
 static void present_out(App *a, int sw, int sh, int dump)
@@ -1282,6 +1297,7 @@ static int mh_get(void *ctx, int id, int arg)
     case MI_ZOOM:          return menu_wide_zoom(a) ? (a->zoom & 3) : a->zoom == ZOOM_CROP;
     case MI_WIDE:          return a->wide;
     case MI_SMOOTH:        return a->smooth;
+    case MI_SPLIT:         return a->split;
     case MI_FULLSCREEN:    return a->fullscreen;
     case MI_MUSIC:         return music_on;
     case MI_SFX:           return sfx_on;
@@ -1305,6 +1321,7 @@ static void mh_set(void *ctx, int id, int arg, int v)
     case MI_ZOOM:       zoom_set(a, menu_wide_zoom(a) ? v : (v ? ZOOM_CROP : ZOOM_NORMAL)); break;
     case MI_WIDE:       if ((v != 0) != (a->wide != 0)) wide_toggle(a); break;
     case MI_SMOOTH:     smooth_set(a, v); break;
+    case MI_SPLIT:      split_set(a, v); break;
     case MI_FULLSCREEN: if ((v != 0) != (a->fullscreen != 0)) toggle_fullscreen(a); break;
     case MI_ASPECT:     aspect_set(a, v); break;
     case MI_VIDEO:      a->video_next = v == a->video ? -1 : v;            /* the driver is chosen at start-up */
@@ -1369,6 +1386,9 @@ static int mh_enabled(void *ctx, int id, int arg)
     case MI_LOAD_SLOT: return a->menu_g && a->sk.dir_ok && !statekeys_blocked(&a->sh) && menu_slot_time(a, arg, NULL, 0);
     case MI_MAP:       return a->menu_g && a->scene == 1;
     case MI_WIDE:      return a->video == VID_MCGA;
+#ifdef __EMSCRIPTEN__
+    case MI_SPLIT:     return 0;               /* the web build has no display-refresh present yet (#143) */
+#endif
     default:           return 1;
     }
 }
@@ -1864,6 +1884,7 @@ static void frame_wait_to(App *a, Game *g, Uint64 *next, Uint64 *stop)
         if (a->esc_edge) { a->esc_edge = 0; a->paused = !a->paused; title_apply(a); }
 #endif
         if (a->quit) { mv_close(a); break; }
+        if (a->mv_open || a->paused) a->split_pend = 0;  /* their redraws show a->tex, which already holds the whole step */
         if (a->mv_open) {                                /* the map viewer holds the game: redraw it (the marker blinks) */
             a->zoomable = a->pf_zoom;
             present_frame(a, a->pf_w, a->pf_h);
@@ -1881,6 +1902,14 @@ static void frame_wait_to(App *a, Game *g, Uint64 *next, Uint64 *stop)
         }
         now = SDL_GetPerformanceCounter();
         int due = now >= *stop;
+#ifndef __EMSCRIPTEN__
+        /* #143 split step: the second picture (the whole step) one display refresh after the first (the scenery).  The
+         * deadline is untouched, so the step rate is too; split_wanted only splits when there is room for it. */
+        if (a->split_pend) {
+            double since = (double)(now - a->pres_pc) * 1000.0 / (double)freq;
+            if (due || a->turbo || since >= a->disp_ms) { a->split_pend = 0; if (a->ren && a->pf_w > 0) present_hold(a, 1); continue; }
+        }
+#endif
         const int sm_scene = (a->scene == 1 || a->scene == 2) && g && a->smooth && !a->turbo;
         if (sm_scene && a->sm_woke == 1) {
             /* woken by a display frame: the step is begun by the first frame at or past its deadline, not by the timer in
@@ -1916,7 +1945,7 @@ static void frame_wait_to(App *a, Game *g, Uint64 *next, Uint64 *stop)
             Uint64 pc = SDL_GetPerformanceCounter();
             double since = (double)(pc - a->pres_pc) * 1000.0 / (double)freq;
             double left = (double)(int64_t)(*stop - pc) * 1000.0 / (double)freq;
-            if (since >= a->disp_ms && left > a->disp_ms + 1.0) { present_hold(a); continue; }
+            if (since >= a->disp_ms && left > a->disp_ms + 1.0) { present_hold(a, 0); continue; }
         }
         SDL_Delay(rem > 2 ? 1 : 0);
 #endif
@@ -2078,6 +2107,8 @@ static void usage(void)
         "  --smooth      slide the cavern or town scroll, parallax layers, hero, NPCs, enemies and shots between game steps (= --smooth=1)\n"
         "  --smooth=N    smooth scrolling mode: 0 off, 1 camera (each move slides over its own step), 2 full (enemies, shots and NPCs\n"
         "                also glide at their own pace), 3 soft (everything eases onto its cell early in the step); T cycles them\n"
+        "  --split-step  show each cavern / town step in two pictures a display refresh apart, the scenery first and the\n"
+        "                sprites with the second, as the DOSBox builds do (presentation only; split_step= in the config)\n"
         "  --video M   render through one of the five original drivers:\n"
         "              mcga (default) cga cga2 ega hgc tandy — the RESOURCE.CFG\n"
         "              `videoDrv` set, at each driver's own screen size\n"
@@ -2985,19 +3016,97 @@ static const uint8_t *wide_compose(App *a, Game *g, const SmoothOfs *so, int zoo
     return rgb;
 }
 
+/* #143 split step (opt-in, presentation only).  The DOSBox builds show a step in two updates, because the scanout
+ * samples VGA memory while the original is still drawing it: first mostly the scrolled scenery, then, a refresh or two
+ * later, the hero, the enemies and the shots.  The decomp's step is one finished picture.  With the split on, a step
+ * goes out as two pictures one display refresh apart:
+ *   1. the new step's scenery (tiles, fixtures, HUD; render_set_bg_only / town_set_bg_only) with the PREVIOUS picture's
+ *      sprites kept where they were (every pixel where the previous picture differs from its own scenery pass), so
+ *      nothing blinks out for a refresh; what is missing is only the step's new sprite positions;
+ *   2. the whole step, from frame_wait_to, one refresh later (a->split_pend).
+ * Both passes draw into the front end's own a->fb / a->wfb, never the engine's: cavern_draw and town_draw are not
+ * reached from --trace, --headless or make verify.  The scenery pass stops before the message box, so it writes
+ * nothing into the Game (msg_bg) either.  The buffers hold RGB of the last picture and of its scenery pass. */
+#define SPLIT_PX (VIDEO_MAX_W * VIDEO_MAX_H > RENDER_WIDE_MAX_W * RENDER_WIDE_MAX_H ? VIDEO_MAX_W * VIDEO_MAX_H \
+                                                                                   : RENDER_WIDE_MAX_W * RENDER_WIDE_MAX_H)
+static struct { uint8_t *bg, *pbg, *pfull, *part; int w, h, ok; } sb;
+static int split_alloc(void)
+{
+    if (!sb.bg) {
+        size_t n = (size_t)SPLIT_PX * 3;
+        uint8_t *m = malloc(n * 4);
+        if (!m) return 0;
+        sb.bg = m; sb.pbg = m + n; sb.pfull = m + 2 * n; sb.part = m + 3 * n;
+    }
+    return 1;
+}
+/* A plain cavern frame, the only kind that is split (no menu, cutscene, dissolve, card or walk-in) */
+static int split_scene(const Game *g)
+{
+    return !g->status && !g->tear && !g->dsv_pic && !g->walk_in && !g->encounter_frames && !g->fade_card && !g->dissolve;
+}
+/* Should the picture this step is about to draw go out in two?  `span_ms` is how long it stays up (the whole step, or
+ * half of it for the swing's first picture): the second part needs a refresh, and a refresh after it to spare. */
+static int split_wanted(const App *a, double span_ms)
+{
+    return a->split && a->ren && !a->headless && !a->trace_f && !a->turbo && !a->paused && !a->mv_open && !a->sm_live &&
+           a->disp_ms > 0 && span_ms >= 2 * a->disp_ms + 1.0;
+}
+/* Present a picture: `full` is the whole picture (w x h RGB), sb.bg its scenery pass when `have_bg`. */
+static void split_out(App *a, const uint8_t *full, int w, int h, int have_bg)
+{
+    const size_t n = (size_t)w * h * 3;
+    int two = a->split_now && have_bg && sb.ok && sb.w == w && sb.h == h;
+    a->split_now = 0;
+    a->force_draw = 1;
+    a->zoomable = 1;                                    /* the stone frame is on screen: Z can crop it */
+    if (two) {
+        for (size_t i = 0; i < n; i += 3) {
+            const uint8_t *src = (sb.pfull[i] != sb.pbg[i] || sb.pfull[i + 1] != sb.pbg[i + 1] || sb.pfull[i + 2] != sb.pbg[i + 2])
+                               ? sb.pfull + i : sb.bg + i;
+            sb.part[i] = src[0]; sb.part[i + 1] = src[1]; sb.part[i + 2] = src[2];
+        }
+        tex_upload(a, sb.part, w, h);
+        present_frame(a, w, h);
+        tex_upload(a, full, w, h);                      /* the second picture waits in the texture for frame_wait_to */
+        a->split_pend = 1;
+    } else {
+        tex_upload(a, full, w, h);
+        present_frame(a, w, h);
+    }
+    a->zoomable = 0;
+    if (have_bg) { memcpy(sb.pfull, full, n); memcpy(sb.pbg, sb.bg, n); sb.w = w; sb.h = h; sb.ok = 1; }
+    else sb.ok = 0;
+}
+
 static void cavern_draw(App *a, Game *g, const SmoothOfs *so)
 {
     a->sm_drawn_ts = vs_slot(a);
+    /* split step: the scenery pass first (not for an in-between smooth picture: the split is off while a step slides) */
+    const int rec = a->split && a->disp_ms > 0 && !(so && so->active) && split_scene(g) && split_alloc();
     if (wide_now(a, g)) {
         int w, h;
+        if (rec) {
+            render_set_bg_only(1);
+            const uint8_t *bg = wide_compose(a, g, NULL, a->zoom, &w, &h);
+            render_set_bg_only(0);
+            memcpy(sb.bg, bg, (size_t)w * h * 3);
+        }
         const uint8_t *rgb = wide_compose(a, g, so, a->zoom, &w, &h);
-        tex_upload(a, rgb, w, h);
-        a->force_draw = 1;
-        a->zoomable = 1;
-        present_frame(a, w, h);
-        a->zoomable = 0;
+        split_out(a, rgb, w, h, rec);
         a->wide_dirty = 0;
         return;
+    }
+    int vw, vh;
+    if (rec) {
+        render_set_bg_only(1);
+        render_frame(a->fb, g, &a->sh.hero);
+        render_set_bg_only(0);
+        render_hud(a->fb, g, &a->sh.font, &a->sh.tfont, map_place_record(g->map));
+        itemp_hud(a->fb, &a->sh.pics, &a->sh.tfont, g);
+        tear_draw_slots(a->fb, g, &a->sh.tear_art);
+        const uint8_t *bg = video_out(a, &vw, &vh);
+        memcpy(sb.bg, bg, (size_t)vw * vh * 3);
     }
     if (g->status) memcpy(a->fb, status_framebuffer(g->status), FB_W * FB_H);
     else if (g->tear) memcpy(a->fb, tear_framebuffer(g->tear), FB_W * FB_H);
@@ -3009,19 +3118,27 @@ static void cavern_draw(App *a, Game *g, const SmoothOfs *so)
     render_hud(a->fb, g, &a->sh.font, &a->sh.tfont, map_place_record(g->map));
     itemp_hud(a->fb, &a->sh.pics, &a->sh.tfont, g);
     if (!g->tear) tear_draw_slots(a->fb, g, &a->sh.tear_art);   /* GAME.BIN A18E -> A3A5 */
-    int vw, vh;
     const uint8_t *rgb = video_out(a, &vw, &vh);
-    tex_upload(a, rgb, vw, vh);
-    a->force_draw = 1;
-    a->zoomable = 1;                                    /* the stone frame is on screen: Z can crop it */
-    present_frame(a, vw, vh);
-    a->zoomable = 0;
+    split_out(a, rgb, vw, vh, rec);
 }
 
 /* The town picture: the frame, HUD and every layer, uploaded and presented (like cavern_draw). */
 static void town_draw(App *a, Town *t, const SmoothOfs *so)
 {
     a->sm_drawn_ts = vs_slot(a);
+    /* split step (#143): the street's scenery pass first, as in cavern_draw */
+    const int rec = a->split && a->disp_ms > 0 && !(so && so->active) && !t->status && !t->shop && !t->dsv_pic && !t->dissolve && split_alloc();
+    int vw, vh;
+    if (rec) {
+        town_set_bg_only(1);
+        town_render(a->fb, t);
+        town_set_bg_only(0);
+        render_hud(a->fb, t->g, &a->sh.font, &a->sh.tfont, town_place_record(t->map));
+        itemp_hud(a->fb, &a->sh.pics, &a->sh.tfont, t->g);
+        tear_draw_slots(a->fb, t->g, &a->sh.tear_art);
+        const uint8_t *bg = video_out(a, &vw, &vh);
+        memcpy(sb.bg, bg, (size_t)vw * vh * 3);
+    }
     if (t->status) memcpy(a->fb, status_framebuffer(t->status), FB_W * FB_H);
     else if (t->shop) memcpy(a->fb, shop_framebuffer(t->shop), FB_W * FB_H);
     else {
@@ -3032,13 +3149,8 @@ static void town_draw(App *a, Town *t, const SmoothOfs *so)
     render_hud(a->fb, t->g, &a->sh.font, &a->sh.tfont, town_place_record(t->map));
     itemp_hud(a->fb, &a->sh.pics, &a->sh.tfont, t->g);
     tear_draw_slots(a->fb, t->g, &a->sh.tear_art);
-    int vw, vh;
     const uint8_t *rgb = video_out(a, &vw, &vh);
-    tex_upload(a, rgb, vw, vh);
-    a->force_draw = 1;
-    a->zoomable = 1;
-    present_frame(a, vw, vh);
-    a->zoomable = 0;
+    split_out(a, rgb, vw, vh, rec);
 }
 #endif
 
@@ -3141,17 +3253,24 @@ static void present(Game *g)
     }
     static Uint64 next = 0;
     a->scene = (!g->status && !g->tear && !g->dsv_pic) ? 1 : 0;
+    /* #143 split step: a step's first picture goes out in two (scenery, then all of it a refresh later).  With the
+     * blade out that is the swing's first picture (712D), which then lasts half the step; its second picture, at the
+     * half-way point, changes only the sprites, so it goes out whole. */
+    int split_first = split_scene(g);
     if (mid_wanted(g) && !a->turbo && !a->paused && !turbo_skip(a)) {
         /* the first half of the frame: the swing's first step (712D), see mid_wanted */
         Uint64 freq = SDL_GetPerformanceFrequency(), period = (Uint64)(frame_period_ms(a, a->frame_ms) / 1000.0 * (double)freq);
         Uint64 base = frame_clock_base(a, &next), full = base + period, stop = base + period / 2;
         g->mid_pic = 1;
+        a->split_now = split_first && split_wanted(a, frame_period_ms(a, a->frame_ms) / 2);
+        split_first = 0;
         cavern_draw(a, g, slide ? &so : NULL);
         frame_wait_to(a, g, &full, &stop);
         g->mid_pic = 0;
         if (slide) so = a->sm_ofs;                       /* the slide goes on from where the first half left it */
     }
     if (!turbo_skip(a)) {
+        a->split_now = split_first && split_wanted(a, frame_period_ms(a, a->frame_ms));
         cavern_draw(a, g, slide ? &so : NULL);
         smlog_present(a, 0.0, &so, 1);
         char title[256];
@@ -3271,6 +3390,7 @@ static void town_present(Town *t)
     const int shop_rt = t->shop && !t->status && !t->dsv_pic && !t->dissolve;
     if (shop_rt) { a->scene = 0; shop_pace(a, t, t->shop->tick_n); }
     if (!turbo_skip(a)) {
+        a->split_now = !shop_rt && !t->status && !t->shop && !t->dsv_pic && !t->dissolve && split_wanted(a, frame_period_ms(a, a->frame_ms));   /* #143 */
         town_draw(a, t, slide ? &so : NULL);
         smlog_present(a, 0.0, &so, 1);
         char title[768];
@@ -3339,6 +3459,7 @@ static void config_capture(Config *c, const App *a, const char *dir, int backend
     c->zoom = a->zoom;                  /* the level: 0 off / normal, 1 cropped, 2 and 3 the zoom-out levels */
     c->smooth = a->smooth;
     c->wide = a->wide;
+    c->split_step = a->split;
     snprintf(c->video, sizeof c->video, "%s", video_mode_name(a->video_next >= 0 ? a->video_next : a->video));   /* #139: a menu pick is for the next start */
     snprintf(c->filter, sizeof c->filter, "%s", present_filter_name(a->filter));
     snprintf(c->aspect, sizeof c->aspect, "%s", a->square ? "1:1" : "4:3");
@@ -3442,7 +3563,7 @@ int main(int argc, char **argv)
     /* #42: which settings the command line named, so the config can fill in
      * only the rest (a flag always wins). */
     int have_scale = 0, have_fullscreen = 0, have_zoom = 0, have_smooth = 0, have_wide = 0, have_video = 0, have_filter = 0,
-        have_aspect = 0, have_music = 0, have_speaker = 0;
+        have_aspect = 0, have_music = 0, have_speaker = 0, have_split = 0;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--dir") && i + 1 < argc) dir = argv[++i];
         else if (!strcmp(argv[i], "--map") && i + 1 < argc) { map_idx = (int)strtol(argv[++i], NULL, 0); explicit_start = 1; }
@@ -3479,6 +3600,7 @@ int main(int argc, char **argv)
             smooth_vs_init();
 #endif
         }                    /* test only: log every smooth present to stderr (#131) */
+        else if (!strcmp(argv[i], "--split-step")) { a.split = 1; have_split = 1; }   /* #143: a step in two pictures, scenery first */
         else if (!strcmp(argv[i], "--wide")) { a.wide = 1; have_wide = 1; }       /* the 16:10 cavern view (W toggles, #126) */
         /* the drivers all drew for a 4:3 monitor, so their pixels are not
          * square; --aspect 1:1 turns the correction off for pixel-peeping
@@ -3598,6 +3720,7 @@ int main(int argc, char **argv)
         if (!have_zoom && cfg.zoom >= 0) a.zoom = cfg.zoom;
         if (!have_smooth && cfg.smooth >= 0) a.smooth = cfg.smooth < SMOOTH_MODES ? cfg.smooth : SMOOTH_CAMERA;
         if (!have_wide && cfg.wide >= 0) a.wide = cfg.wide;
+        if (!have_split && cfg.split_step >= 0) a.split = cfg.split_step;
         if (!have_video && cfg.video[0])   { int m = video_mode_by_name(cfg.video); if (m >= 0) a.video = m; }
         if (!have_filter && cfg.filter[0]) { int f = present_filter_by_name(cfg.filter); if (f >= 0) a.filter = f; }
         if (!have_aspect && cfg.aspect[0]) a.square = !strcmp(cfg.aspect, "1:1") || !strcmp(cfg.aspect, "square");

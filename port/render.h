@@ -85,6 +85,9 @@ typedef struct SmoothOfs {
     int kx[SMOOTH_FIXES], ky[SMOOTH_FIXES];
 } SmoothOfs;
 void render_set_smooth(const SmoothOfs *ofs);        /* NULL = off (the default) */
+/* Split step (#143, presentation only): while on, render_frame / render_frame_view stop after the scenery (tiles and
+ * fixtures): no enemy, hero, shot, spell, blade, spark, message box or dissolve.  0 (the default) on the engine's path. */
+void render_set_bg_only(int on);
 /* LIFE bar, GOLD/ALMAS digits, the four narrow-font labels and the place name.
  * `tf` supplies the [F504] narrow glyphs (NULL = bars and digits only) and
  * `place` is the {x4, y, xoff, len, chars} record video [2010] draws: the

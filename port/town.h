@@ -235,6 +235,7 @@ void town_dialogue_run(Town *t, int script, int face_left);
 void town_render(uint8_t *fb, const Town *t);
 /* Smooth scrolling (#127): offsets town_render draws the map, strips, NPCs and hero at; NULL = off */
 void town_set_smooth(const struct SmoothOfs *ofs);
+void town_set_bg_only(int on);      /* split step (#143): town_render stops after the backdrop and tiles; 0 = off (the default) */
 /* is NPC i drawn (its marker is down) and where: its screen column, possibly just off either edge */
 int  town_npc_screen_col(const Town *t, int i, int *sc);
 /* 6E9B: run the eight passes of [2040] over the town screen, one presented frame each (the

@@ -1144,6 +1144,9 @@ void town_step(Town *t)
 /* smooth scrolling (#127): NULL on the engine's own path, so verify, traces and scenarios render as before */
 static const SmoothOfs *s_sm;
 void town_set_smooth(const SmoothOfs *ofs) { s_sm = ofs && ofs->active ? ofs : NULL; }
+/* split step (#143): 0 on the engine's own path; the front end sets it around a scenery-only pass */
+static int s_bg_only;
+void town_set_bg_only(int on) { s_bg_only = on != 0; }
 
 static void blit_cell8(uint8_t *fb, const Cell8 *c, const uint8_t sky[8][8],
                        const TownBackdrop *bd, int x, int y)
@@ -1272,6 +1275,7 @@ void town_render(uint8_t *fb, const Town *t)
             blit_cell8(fb, &t->tiles->cell[v], r < 3 ? t->tiles->sky[v] : NULL, bd, 48 + c * 8 + wx, TOWN_Y + r * 8);
         }
     }
+    if (s_bg_only) return;                                          /* split step (#143): backdrop and tiles only */
     /* NPCs: 2 columns x 3 rows on rows 5-7 (34EC: frame = (anim & 3) + 4*right).
      * The original draws an NPC only through its 0xFD marker on map row 5:
      * GT_FLUSH's row-5 cell (311A -> 3350) and the hero-column compose (6A77

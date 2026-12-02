@@ -9,6 +9,9 @@
 /* Smooth scrolling (#127): NULL on the engine's own path */
 static const SmoothOfs *s_sm;
 void render_set_smooth(const SmoothOfs *ofs) { s_sm = ofs && ofs->active ? ofs : NULL; }
+/* Split step (#143): 0 on the engine's own path; the front end sets it around a scenery-only pass */
+static int s_bg_only;
+void render_set_bg_only(int on) { s_bg_only = on != 0; }
 
 /* The view geometry of the frame being drawn (#126).  The stock cavern view is the 28-column window
  * (ring cols 4..31) at x 48 of a 320-wide framebuffer.  The wide view (render_frame_view) shows `lo`
@@ -874,6 +877,7 @@ static void render_frame_impl(uint8_t *fb, const Game *g, const HeroGfx *h)
      * sparks, matching 70D4 < 711B, and before the blade's save block below.
      * The shots land over the hero (8366 only skips 0xFF/0xFC), so they are
      * drawn after it (#104). */
+    if (s_bg_only) return;                      /* split step (#143): the scenery pass alone; no sprite, no box, no Game write */
     if (g->mid_pic) draw_shots_mid(fb, g);      /* 713B of the previous frame, under everything this frame draws */
     draw_enemies(fb, g);
     if (h) draw_hero(fb, g, h);                 /* 70D4 */
