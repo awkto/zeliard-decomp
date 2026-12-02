@@ -21,6 +21,7 @@ void config_init(Config *c)
     c->split_step = -1;
     c->fix_feather = -1;
     c->fast_talk = -1;
+    c->legend_hide = -1;
     c->speed = c->modern_ui = -1;
     c->speaker = c->volume = -1;
     c->touch_size = c->touch_opacity = c->touch_haptics = -1;
@@ -86,6 +87,7 @@ int config_set(Config *c, const char *key, const char *val)
     if (!strcmp(key, "split_step"))     { int v; if (!parse_bool(val, &v)) return 0; c->split_step = v; return 1; }
     if (!strcmp(key, "fix_feather"))    { int v; if (!parse_bool(val, &v)) return 0; c->fix_feather = v; return 1; }
     if (!strcmp(key, "fast_talk"))      { int v; if (!parse_bool(val, &v)) return 0; c->fast_talk = v; return 1; }
+    if (!strcmp(key, "legend_hide"))    { int v; if (!parse_bool(val, &v)) return 0; c->legend_hide = v; return 1; }   /* #149 */
     if (!strcmp(key, "modern_ui"))      { int v; if (!parse_bool(val, &v)) return 0; c->modern_ui = v; return 1; }
     if (!strcmp(key, "speed"))          { int v; if (!parse_int(val, &v) || v < 1 || v > 10) return 0; c->speed = v; return 1; }   /* FF33, as --speed (#145) */
     if (!strcmp(key, "video"))          { copy_str(c->video, sizeof c->video, val); return 1; }
@@ -152,6 +154,7 @@ void config_render(const Config *c, char *out, size_t n)
     if (c->fix_feather >= 0) EMIT("fix_feather=%d\n", c->fix_feather);
     if (c->fast_talk >= 0) EMIT("fast_talk=%d\n", c->fast_talk);
     if (c->modern_ui >= 0) EMIT("modern_ui=%d\n", c->modern_ui);
+    if (c->legend_hide >= 0) EMIT("legend_hide=%d\n", c->legend_hide);
     if (c->speed >= 1)  EMIT("speed=%d\n", c->speed);
     if (c->video[0])    EMIT("video=%s\n", c->video);
     if (c->filter[0])   EMIT("filter=%s\n", c->filter);

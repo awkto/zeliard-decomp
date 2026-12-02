@@ -47,6 +47,7 @@
 #if defined(HAVE_SDL) && !defined(__EMSCRIPTEN__)
 #define ZEL_MENU 1
 #include "menu_sdl.h"
+#include "legend.h"                     /* #149: the legend's pages, shown as menu pages */
 #include <sys/stat.h>                   /* the save slots' times */
 #endif
 #ifdef __EMSCRIPTEN__
@@ -190,8 +191,11 @@ typedef struct {
     MenuUI   menu;                      /* #139: the in-game menu; up exactly while paused by Esc / Back / Start */
     MenuHost menu_host;
     Game    *menu_g;                    /* the game the menu acts on (save / load / map); NULL in a cutscene */
+    Legend  *legend;                    /* #149: loaded from the game files the first time it is opened */
+    int      legend_dirty;              /* ...rebuild its pages from the record before they are shown next */
 #endif
 #endif
+    int      legend_hide;               /* #149: the legend hides what has not been reached (legend_hide=, on by default) */
     int      menu_layout;               /* --menu-layout: MENU_LAYOUT_MOBILE on Android, else desktop */
     int      touch_cfg;                 /* #139: the menu changed the touch settings: write them to zeliard.ini */
     int      haptics;                   /* #139: touch.haptics, a tick on every control press (Android) */
@@ -1373,6 +1377,7 @@ static int mh_get(void *ctx, int id, int arg)
     case MI_TOUCH_OPACITY: return a->touch.opacity;
     case MI_TOUCH_HAPTICS: return a->haptics;
     case MI_ORIENTATION:   return a->landscape;
+    case MI_LEG_HIDE:      return a->legend_hide;
     default:               return 0;
     }
 }
@@ -1403,6 +1408,7 @@ static void mh_set(void *ctx, int id, int arg, int v)
     case MI_TOUCH_OPACITY: touch_set_opacity(&a->touch, v); a->touch_cfg = 1; break;
     case MI_TOUCH_HAPTICS: a->haptics = v != 0; a->touch_cfg = 1; if (a->haptics) platform_haptic_tick(); break;
     case MI_ORIENTATION: orientation_set(a, v); a->touch_cfg = 1; break;
+    case MI_LEG_HIDE:   a->legend_hide = v != 0; a->legend_dirty = 1; PREFS_CHANGED(a); break;   /* #149 */
     default: break;
     }
 }
@@ -1473,6 +1479,33 @@ static int mh_act(void *ctx, int id, int arg)
     }
 }
 
+/* #149: the legend's pages.  Loaded from the game files on first use, rebuilt from a copy of
+ * the player's record (legend_page_of: the engine is never touched) each time the legend is
+ * opened or its spoiler option changes.  Presentation only: nothing here runs unless the
+ * player opens the menu, which --trace / --script / --headless never do. */
+static int legend_info(App *a, int pg, int i, char *label, size_t ln, char *value, size_t vn)
+{
+    if (!a->legend) {
+        a->legend = calloc(1, sizeof *a->legend);
+        if (!a->legend) return 0;
+        if (legend_load(a->legend, a->sh.dir)) fprintf(stderr, "[legend] could not read %s\n", a->legend->d.missing);
+        a->legend_dirty = 1;
+    }
+    if (a->legend_dirty) {
+        static uint8_t page[256];
+        const Game *g = NULL;                            /* a game is on once its record has been loaded */
+        for (int k = 0; k < 256 && !g; k++) if (a->sh.g.page[k]) g = &a->sh.g;
+        legend_page_of(a->legend, g, page);
+        legend_build(a->legend, g ? page : NULL, a->legend_hide);
+        a->legend_dirty = 0;
+    }
+    const LegendLine *l = legend_get(a->legend, pg, i);
+    if (!l) return 0;
+    snprintf(label, ln, "%s", l->label);
+    snprintf(value, vn, "%s", l->value);
+    return l->kind;
+}
+
 /* the Controls page on the desktop: every action and its keys, from the live binding table */
 static int mh_info(void *ctx, int id, int i, char *label, size_t ln, char *value, size_t vn)
 {
@@ -1480,13 +1513,14 @@ static int mh_info(void *ctx, int id, int i, char *label, size_t ln, char *value
         { "Walk left / right", -2 }, { "Jump, climb, door", ACT_UP }, { "Crouch, climb down", ACT_DOWN },
         { "Sword", ACT_SWORD }, { "Magic", ACT_MAGIC }, { "Status screen", ACT_MENU }, { "Menu (pause)", ACT_PAUSE },
         { "Combo attack (hold)", ACT_COMBO }, { "Auto-fire (hold)", ACT_AUTOFIRE }, { "Fast-forward (hold)", ACT_TURBO },
-        { "Map", ACT_MAP }, { "Display filter", ACT_FILTER }, { "Zoom", ACT_ZOOM }, { "Widescreen", ACT_WIDE },
+        { "Map", ACT_MAP }, { "Legend", ACT_LEGEND }, { "Display filter", ACT_FILTER }, { "Zoom", ACT_ZOOM }, { "Widescreen", ACT_WIDE },
         { "Smooth scrolling", ACT_SMOOTH }, { "Fullscreen", ACT_FULLSCREEN }, { "Music on / off", ACT_MUSIC },
         { "Sound effects", ACT_SFX }, { "Quick save", ACT_QUICKSAVE }, { "Quick load", ACT_QUICKLOAD },
         { "Save slot 1-9", -3 }, { "Load slot 1-9", -4 }, { "Restore game", ACT_RESTORE }, { "Speed", ACT_SPEED },
         { "Screenshot", ACT_SCREENSHOT },
     };
     App *a = ctx;
+    if (id >= MI_LEG_ITEMS && id <= MI_LEG_ENEMIES) return legend_info(a, id - MI_LEG_ITEMS, i, label, ln, value, vn);
     if (id != MI_KEYS || i < 0 || i >= (int)(sizeof K / sizeof K[0])) return 0;
     snprintf(label, ln, "%s", K[i].label);
     char l[64], r[64];
@@ -1515,8 +1549,22 @@ static void menu_toggle(App *a)
     else {
         a->paused = 1; touch_release(&a->touch);
         a->menu.m.show = (a->menu.m.show & ~MENU_SHOW_MODERN) | (a->modern_ui ? MENU_SHOW_MODERN : 0);   /* #152: Modern UI's rows */
+        a->legend_dirty = 1;                             /* #149: the record may have moved on since */
         menu_ui_show(&a->menu, &a->menu_host);
     }
+    title_apply(a);
+}
+
+/* #149: L (or the menu's Legend row): the menu, paused, open on the legend; L again closes it */
+static void legend_toggle(App *a)
+{
+    int pg = menu_ui_open(&a->menu) ? menu_page(&a->menu.m) : -1;
+    if (pg >= MP_LEGEND && pg <= MP_LEG_ENEMIES) { resume_now(a); return; }
+    a->paused = 1; touch_release(&a->touch);
+    a->menu.m.show = (a->menu.m.show & ~MENU_SHOW_MODERN) | (a->modern_ui ? MENU_SHOW_MODERN : 0);
+    a->legend_dirty = 1;
+    menu_ui_show(&a->menu, &a->menu_host);
+    menu_open_page(&a->menu.m, &a->menu_host, MP_LEGEND);
     title_apply(a);
 }
 
@@ -1637,6 +1685,9 @@ static void pump_events(App *a, Game *g)
             }
             if (a->mv_open && mv_key(a, &e.key)) break;
             if (input_event_match(&a->in, ACT_MAP, &e.key)) { if (!e.key.repeat) mv_toggle(a, g); break; }
+#ifdef ZEL_MENU
+            if (!shop_text_entry && input_event_match(&a->in, ACT_LEGEND, &e.key)) { if (!e.key.repeat) legend_toggle(a); break; }   /* #149 */
+#endif
             if (input_event_match(&a->in, ACT_RESTORE, &e.key)) { if (!e.key.repeat) a->restore_req = 1; }
             if (input_event_match(&a->in, ACT_SPEED, &e.key)) { if (!e.key.repeat) a->speed_req = 1; }   /* no break: Backspace still reaches a shop's name box below */
             /* #42: every hotkey is looked up in the one binding table
@@ -3584,6 +3635,7 @@ static void config_capture(Config *c, const App *a, const char *dir, int backend
     c->fix_feather = a->fix_feather;
     c->fast_talk = a->fast_talk;
     c->modern_ui = a->modern_ui;        /* #152 */
+    c->legend_hide = a->legend_hide;    /* #149 */
     c->speed = a->speed;                /* #145: F9, the menu's Speed row and the touch strip's - / + */
     snprintf(c->video, sizeof c->video, "%s", video_mode_name(a->video_next >= 0 ? a->video_next : a->video));   /* #139: a menu pick is for the next start */
     snprintf(c->filter, sizeof c->filter, "%s", present_filter_name(a->filter));
@@ -3651,6 +3703,7 @@ int main(int argc, char **argv)
     static App a; memset(&a, 0, sizeof a);
     a.frame_ms = FRAME_MS_DEFAULT; a.speed = SPEED_DEFAULT; a.scale = 3; a.video = VID_MCGA; a.ring_dbg = -1;
     a.video_next = a.audio_next = -1;
+    a.legend_hide = 1;                          /* #149: the legend keeps what is not reached yet hidden */
 #ifdef __ANDROID__
     a.modern_ui = 1;                            /* #152: a phone has no keyboard */
     a.menu_layout = MENU_LAYOUT_MOBILE;         /* #139: touch first on a phone */
@@ -3868,6 +3921,7 @@ int main(int argc, char **argv)
         if (!have_split && cfg.split_step >= 0) a.split = cfg.split_step;     /* the web build: off unless asked (no per-refresh present yet) */
 #endif
         if (!have_modern && cfg.modern_ui >= 0) a.modern_ui = cfg.modern_ui;   /* #152 */
+        if (cfg.legend_hide >= 0) a.legend_hide = cfg.legend_hide;            /* #149 */
         if (!have_speed) {                      /* #145: the player's speed, else digit 6; the engine's own default stays 5 */
             a.speed = cfg.speed >= 1 && cfg.speed <= 10 ? cfg.speed : SPEED_PLAYER_DEFAULT;
             a.frame_ms = SPEED_FRAME_MS(a.speed);

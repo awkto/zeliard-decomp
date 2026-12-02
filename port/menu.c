@@ -22,6 +22,7 @@ static const MenuItem p_main[] = {
     { MK_SUBMENU, MI_NONE,      0, "Fixes",         MP_FIXES,    0, 0, 0, 0, NULL, NULL },
     { MK_SUBMENU, MI_NONE,      0, "Controls",      MP_CONTROLS, 0, 0, 0, 0, NULL, NULL },
     { MK_ACTION,  MI_MAP,       0, "Map",           0,           0, 0, 0, 0, "M", NULL },
+    { MK_SUBMENU, MI_NONE,      0, "Legend",        MP_LEGEND,   0, 0, 0, 0, "L", NULL },    /* #149 */
     { MK_SUBMENU, MI_NONE,      0, "Quit",          MP_QUIT,     0, 0, 0, 0, "Q", NULL },
 };
 static const MenuItem p_save[] = {
@@ -94,6 +95,23 @@ static const MenuItem p_controls[] = {
     { MK_INFOLIST, MI_KEYS,          0, "",                   0, 0,  0,  0, D, NULL, NULL },
     { MK_BACK,     MI_NONE,          0, "Back",               0, 0,  0,  0, 0, "Esc", NULL },
 };
+/* #149: the legend.  Each page is one MK_INFOLIST the host fills from legend.c. */
+static const MenuItem p_legend[] = {
+    { MK_SUBMENU, MI_NONE,     0, "Items",             MP_LEG_ITEMS,   0, 0, 0, 0, NULL, NULL },
+    { MK_SUBMENU, MI_NONE,     0, "Weapons & shields", MP_LEG_ARMS,    0, 0, 0, 0, NULL, NULL },
+    { MK_SUBMENU, MI_NONE,     0, "Spells",            MP_LEG_SPELLS,  0, 0, 0, 0, NULL, NULL },
+    { MK_SUBMENU, MI_NONE,     0, "Towns",             MP_LEG_TOWNS,   0, 0, 0, 0, NULL, NULL },
+    { MK_SUBMENU, MI_NONE,     0, "Bosses",            MP_LEG_BOSSES,  0, 0, 0, 0, NULL, NULL },
+    { MK_SUBMENU, MI_NONE,     0, "Enemies",           MP_LEG_ENEMIES, 0, 0, 0, 0, NULL, NULL },
+    { MK_TOGGLE,  MI_LEG_HIDE, 0, "Hide unreached",    0,              0, 1, 1, 0, NULL, NULL },
+    { MK_BACK,    MI_NONE,     0, "Back",              0,              0, 0, 0, 0, "Esc", NULL },
+};
+#define LEG_PAGE(name, id) static const MenuItem name[] = { \
+    { MK_INFOLIST, id,      0, "",     0, 0, 0, 0, 0, NULL, NULL }, \
+    { MK_BACK,     MI_NONE, 0, "Back", 0, 0, 0, 0, 0, "Esc", NULL }, }
+LEG_PAGE(p_leg_items, MI_LEG_ITEMS);   LEG_PAGE(p_leg_arms, MI_LEG_ARMS);     LEG_PAGE(p_leg_spells, MI_LEG_SPELLS);
+LEG_PAGE(p_leg_towns, MI_LEG_TOWNS);   LEG_PAGE(p_leg_bosses, MI_LEG_BOSSES); LEG_PAGE(p_leg_enemies, MI_LEG_ENEMIES);
+
 static const MenuItem p_quit[] = {
     { MK_BACK,   MI_NONE, 0, "No, keep playing", 0, 0, 0, 0, 0, "Esc", NULL },
     { MK_ACTION, MI_QUIT, 0, "Yes, quit",        0, 0, 0, 0, 0, "Q", NULL },
@@ -109,6 +127,13 @@ static const struct { const MenuItem *it; int n; const char *title; } pages[MP_C
     [MP_CONTROLS] = { p_controls, N(p_controls), "Controls" },
     [MP_QUIT]     = { p_quit,     N(p_quit),     "Quit the game?" },
     [MP_FIXES]    = { p_fixes,    N(p_fixes),    "Fixes" },
+    [MP_LEGEND]   = { p_legend,   N(p_legend),   "Legend" },
+    [MP_LEG_ITEMS]   = { p_leg_items,   N(p_leg_items),   "Items" },
+    [MP_LEG_ARMS]    = { p_leg_arms,    N(p_leg_arms),    "Weapons & shields" },
+    [MP_LEG_SPELLS]  = { p_leg_spells,  N(p_leg_spells),  "Spells" },
+    [MP_LEG_TOWNS]   = { p_leg_towns,   N(p_leg_towns),   "Towns" },
+    [MP_LEG_BOSSES]  = { p_leg_bosses,  N(p_leg_bosses),  "Bosses" },
+    [MP_LEG_ENEMIES] = { p_leg_enemies, N(p_leg_enemies), "Enemies" },
 };
 
 const MenuItem *menu_items(int page, int *n)
@@ -176,8 +201,9 @@ void menu_refresh(Menu *m, const MenuHost *h)
             for (int k = 0; h && h->info && m->nrows < MENU_MAX_ROWS; k++) {
                 MenuRow *r = &m->row[m->nrows];
                 memset(r, 0, sizeof *r);
-                if (!h->info(h->ctx, it[i].id, k, r->label, sizeof r->label, r->value, sizeof r->value)) break;
-                r->it = &it[i]; r->enabled = 1; r->focusable = 1;
+                int kind = h->info(h->ctx, it[i].id, k, r->label, sizeof r->label, r->value, sizeof r->value);
+                if (!kind) break;
+                r->it = &it[i]; r->enabled = 1; r->focusable = 1; r->v = kind;   /* MENU_INFO_* */
                 m->nrows++;
             }
             continue;
@@ -236,6 +262,14 @@ void menu_open(Menu *m, const MenuHost *h)
 
 void menu_close(Menu *m) { m->open = 0; m->depth = 0; }
 
+void menu_open_page(Menu *m, const MenuHost *h, int page)
+{
+    menu_open(m, h);
+    if (page <= MP_MAIN || page >= MP_COUNT) return;
+    m->depth = 1;
+    enter_page(m, h, page);
+}
+
 static int back(Menu *m, const MenuHost *h)
 {
     if (m->depth == 0) { menu_close(m); return MR_CLOSE; }
@@ -289,6 +323,21 @@ static int ok(Menu *m, const MenuHost *h, int i)
     }
 }
 
+/* #149: Left / Right on a list of headed entries (the legend) jump to the previous / next
+ * heading and scroll it to the top.  Returns MR_NONE when there is none that way. */
+static int jump_head(Menu *m, int dir)
+{
+    int c = m->cur[m->depth];
+    for (int j = c + dir; j >= 0 && j < m->nrows; j += dir) {
+        const MenuRow *r = &m->row[j];
+        if (r->it->kind == MK_INFOLIST && r->v == MENU_INFO_HEAD && focusable(r)) {
+            m->cur[m->depth] = j; m->top[m->depth] = j;
+            return MR_MOVED;
+        }
+    }
+    return MR_NONE;
+}
+
 static int move(Menu *m, int dir)
 {
     int c = m->cur[m->depth];
@@ -315,6 +364,10 @@ int menu_nav(Menu *m, const MenuHost *h, int nav)
         const MenuItem *it = m->row[c].it;
         if (it->kind == MK_TOGGLE || it->kind == MK_CHOICE || it->kind == MK_SLIDER) return change(m, h, c, nav == MN_LEFT ? -1 : +1);
         if (nav == MN_RIGHT && it->kind == MK_SUBMENU) return ok(m, h, c);
+        if (it->kind == MK_INFOLIST) {                    /* a headed list: from heading to heading */
+            int r = jump_head(m, nav == MN_LEFT ? -1 : +1);
+            if (r != MR_NONE || nav == MN_RIGHT) return r;
+        }
         if (nav == MN_LEFT && m->depth > 0) return back(m, h);
         return MR_NONE;
     }
@@ -415,6 +468,13 @@ void menu_layout(MenuLayout *L, Menu *m, int w, int h, int layout, int keep_top)
         L->px = (w - L->pw) / 2;
         L->py = (h - L->ph) / 2;
         L->row_x = L->px + pad;
+    }
+    if (menu_page(m) >= MP_LEG_ITEMS && menu_page(m) <= MP_LEG_ENEMIES) {
+        /* #149: the legend's pages are reading, not buttons: a line a little over the text's
+         * height, so a phone shows a screenful (the panel keeps its size and its text scale) */
+        int fh = MENUFONT_H * L->scale;
+        L->row_h = fh + fh * (L->mobile ? 7 : 4) / 10;
+        L->row_gap = L->mobile ? L->scale : 0;
     }
     L->list_y = L->py + L->title_h;
     L->list_h = L->ph - L->title_h - L->footer_h;

@@ -44,6 +44,7 @@ typedef struct Config {
     int  fix_feather;                   /* #150 fix: the Kioku Feather goes to the last sage, not Muralla: 0/1; -1 = unset (off) */
     int  split_step;                    /* split step (#143: a step in two pictures, scenery first): 0/1; -1 = unset (on in the native builds, #145) */
     int  modern_ui;                     /* Modern UI (#152): 0/1; -1 = unset (on on Android, off elsewhere) */
+    int  legend_hide;                   /* #149 the legend hides what has not been reached: 0/1; -1 = unset (on) */
     int  speed;                         /* the game speed, FF33 1..10 as --speed (F9 digit = 10 - speed); -1 = unset (FF33 4, digit 6, #145) */
     char aspect[CONFIG_STR_MAX];        /* 4:3 / 1:1; "" = unset */
     int  music;                         /* F1 state; -1 = unset, 0 = off, 1 = on */

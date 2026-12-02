@@ -27,6 +27,8 @@ enum { MK_ACTION = 0, MK_TOGGLE, MK_CHOICE, MK_SLIDER, MK_SUBMENU, MK_BACK, MK_I
 enum {
     MP_MAIN = 0, MP_SAVE, MP_LOAD, MP_DISPLAY, MP_AUDIO, MP_GAME, MP_CONTROLS, MP_QUIT,
     MP_FIXES,                           /* #144: opt-in fixes of the original's own bugs (gameplay, off by default) */
+    MP_LEGEND,                          /* #149: the legend / compendium (legend.h): its six pages and the spoiler option */
+    MP_LEG_ITEMS, MP_LEG_ARMS, MP_LEG_SPELLS, MP_LEG_TOWNS, MP_LEG_BOSSES, MP_LEG_ENEMIES,
     MP_COUNT
 };
 
@@ -44,6 +46,8 @@ enum {                                  /* what a row is bound to (the host's sw
     MI_MODERN_UI,                       /* #152: Modern UI (no keyboard needed in play; the speed's - / +, #145) */
     MI_KEYS,                            /* MK_INFOLIST: the key reference (host rows) */
     MI_TEXT,                            /* MK_INFO: a fixed line of text */
+    MI_LEG_HIDE,                        /* #149: the legend hides what has not been reached (on by default) */
+    MI_LEG_ITEMS, MI_LEG_ARMS, MI_LEG_SPELLS, MI_LEG_TOWNS, MI_LEG_BOSSES, MI_LEG_ENEMIES,   /* MK_INFOLIST: legend.h LG_* in order */
     MI_COUNT
 };
 
@@ -72,11 +76,16 @@ typedef struct MenuHost {
     int  (*count)(void *ctx, int id);                                   /* a choice's number of values now (0: the item's) */
     void (*value_text)(void *ctx, int id, int arg, int v, char *out, size_t n);   /* "" = the model's default */
     int  (*enabled)(void *ctx, int id, int arg);                        /* 0: shown dimmed, skipped */
-    int  (*info)(void *ctx, int id, int i, char *label, size_t ln, char *value, size_t vn);   /* MK_INFOLIST row i; 0 = no more */
+    int  (*info)(void *ctx, int id, int i, char *label, size_t ln, char *value, size_t vn);   /* MK_INFOLIST row i; 0 = no more, else MENU_INFO_* */
 } MenuHost;
 
+/* What an MK_INFOLIST row is (the info callback's return value, kept in MenuRow.v): a
+ * label / value pair, an entry's heading (Left / Right jump between them: the legend, #149),
+ * or a line of running text that takes the whole width. */
+enum { MENU_INFO_ROW = 1, MENU_INFO_HEAD = 2, MENU_INFO_TEXT = 3 };
+
 #define MENU_DEPTH    4
-#define MENU_MAX_ROWS 64
+#define MENU_MAX_ROWS 640              /* the legend's pages are long (#149) */
 #define MENU_TEXT     48
 
 typedef struct MenuRow {
@@ -105,6 +114,8 @@ void menu_init(Menu *m, unsigned show);
  * habit still resumes). */
 void menu_open(Menu *m, const MenuHost *h);
 void menu_close(Menu *m);
+/* Open straight on `page`, one level under the main page (the legend's L key, #149). */
+void menu_open_page(Menu *m, const MenuHost *h, int page);
 /* Rebuild the current page's rows from the host (values, enabled state). */
 void menu_refresh(Menu *m, const MenuHost *h);
 /* One navigation step; returns MR_*.  MR_CLOSE means the menu closed itself

@@ -10,7 +10,8 @@ typedef struct { Uint8 r, g, b; } Rgb;
 static const Rgb NAVY = { 0x08, 0x10, 0x20 }, BTN = { 0x18, 0x30, 0x4f }, EDGE = { 0x2a, 0x3f, 0x63 },
                  GOLD = { 0xe8, 0xb8, 0x4b }, CRIMSON = { 0xd6, 0x45, 0x3f }, TEAL = { 0x54, 0xc8, 0xe0 },
                  GREEN = { 0x6e, 0xe0, 0xa0 }, GREEN_BG = { 0x14, 0x3a, 0x2f }, TEXT = { 0xe6, 0xec, 0xf5 },
-                 DIM = { 0x7d, 0x8a, 0xa3 }, OFF = { 0x5a, 0x6a, 0x85 }, DEEP = { 0x0f, 0x20, 0x38 };
+                 DIM = { 0x7d, 0x8a, 0xa3 }, OFF = { 0x5a, 0x6a, 0x85 }, DEEP = { 0x0f, 0x20, 0x38 },
+                 SOFT = { 0xa9, 0xb4, 0xc8 };       /* #149: the legend's running text, between DIM and TEXT */
 
 void menu_ui_init(MenuUI *u, int layout)
 {
@@ -169,12 +170,18 @@ static void draw_row_mobile(MenuUI *u, SDL_Renderer *ren, int i, int focus, int 
     int sc = L->scale, pad = rh / 3, bw = rh / 30 > 1 ? rh / 30 : 1;
     Rgb tc = r->enabled ? TEXT : OFF;
     if (it->kind == MK_INFO || it->kind == MK_INFOLIST) {
-        col(ren, EDGE, 255); fill(ren, rx + pad, ry + rh - 1, rw - 2 * pad, 1);
-        int lw = rw - L->value_w;
-        text(u, ren, r->label, rx + pad, mid(ry, rh, sc), sc, focus ? GOLD : DIM, 255, lw - pad);
-        int vw = tw(r->value, sc);
-        if (vw > L->value_w - pad) vw = L->value_w - pad;
-        text(u, ren, r->value, rx + rw - pad - vw, mid(ry, rh, sc), sc, TEAL, 255, L->value_w - pad);
+        int kind = it->kind == MK_INFOLIST ? r->v : MENU_INFO_ROW;
+        if (kind != MENU_INFO_TEXT || focus) { col(ren, focus ? GOLD : EDGE, 255); fill(ren, rx + pad, ry + rh - 1, rw - 2 * pad, 1); }
+        if (kind == MENU_INFO_TEXT || (kind == MENU_INFO_HEAD && !r->value[0])) {   /* #149: a whole-width line */
+            text(u, ren, r->label, rx + pad, mid(ry, rh, sc), sc, kind == MENU_INFO_HEAD ? GOLD : SOFT, 255, rw - 2 * pad);
+            return;
+        }
+        /* the value takes what it needs (up to 60%), the label the rest (#149: long item names) */
+        int avail = rw - 2 * pad, vw = tw(r->value, sc);
+        if (vw > avail * 6 / 10) vw = avail * 6 / 10;
+        text(u, ren, r->label, rx + pad, mid(ry, rh, sc), sc, kind == MENU_INFO_HEAD || focus ? GOLD : r->value[0] ? DIM : TEXT, 255,
+             avail - vw - (vw ? MENUFONT_W * sc : 0));
+        text(u, ren, r->value, rx + rw - pad - vw, mid(ry, rh, sc), sc, TEAL, 255, vw);
         return;
     }
     Rgb fillc = BTN, edge = EDGE;
@@ -241,8 +248,21 @@ static void draw_row_desktop(MenuUI *u, SDL_Renderer *ren, int i, int focus)
         col(ren, GOLD, 255); fill(ren, rx, ry, 2 * sc, rh);
     }
     int info = it->kind == MK_INFO || it->kind == MK_INFOLIST;
+    int kind = it->kind == MK_INFOLIST ? r->v : MENU_INFO_ROW;
     int lmax = rw - L->value_w - pad;
-    int lw = text(u, ren, r->label, rx + pad, mid(ry, rh, sc), sc, info ? DIM : tc, 255, lmax);
+    if (kind == MENU_INFO_TEXT || (kind == MENU_INFO_HEAD && !r->value[0])) {    /* #149: a whole-width line */
+        text(u, ren, r->label, rx + pad, mid(ry, rh, sc), sc, kind == MENU_INFO_HEAD ? GOLD : SOFT, 255, rw - 2 * pad);
+        return;
+    }
+    int ivw = 0;
+    if (info) {                                      /* the value takes what it needs (up to 60%), the label the rest */
+        int avail = rw - 2 * pad;
+        ivw = tw(r->value, sc);
+        if (ivw > avail * 6 / 10) ivw = avail * 6 / 10;
+        lmax = avail - ivw - (ivw ? MENUFONT_W * sc : 0);
+    }
+    int lw = text(u, ren, r->label, rx + pad, mid(ry, rh, sc), sc,
+                  kind == MENU_INFO_HEAD ? GOLD : info && r->value[0] ? DIM : info && it->kind == MK_INFOLIST ? TEXT : info ? DIM : tc, 255, lmax);
     if (it->hint && !info) {                         /* the hotkey that does the same, right-aligned in the label column */
         int hw = tw(it->hint, sc);
         int hx = rx + rw - L->value_w - pad - hw;
@@ -266,7 +286,10 @@ static void draw_row_desktop(MenuUI *u, SDL_Renderer *ren, int i, int focus)
     case MK_SUBMENU:
         col(ren, GOLD, 255); tri(ren, rx + rw - pad, ry + rh / 2, 3 * sc, +1);
         break;
-    case MK_ACTION: case MK_INFO: case MK_INFOLIST:
+    case MK_INFO: case MK_INFOLIST:
+        if (r->value[0]) text(u, ren, r->value, rx + rw - pad - ivw, mid(ry, rh, sc), sc, r->enabled ? TEAL : OFF, 255, ivw);
+        break;
+    case MK_ACTION:
         if (r->value[0]) {
             int w = tw(r->value, sc);
             if (w > vw - pad) w = vw - pad;
@@ -330,8 +353,10 @@ void menu_ui_draw(MenuUI *u, const MenuHost *h, SDL_Renderer *ren)
         text(u, ren, title, L->px + (L->pw - w) / 2, mid(L->py, L->title_h, ts), ts, GOLD, 255, L->pw);
         if (page == MP_MAIN) text(u, ren, "Zeliard", L->px + 8 * s, mid(L->py, L->title_h, s), s, DIM, 200, L->pw / 4);
         col(ren, EDGE, 255); fill(ren, L->px + 6 * s, L->list_y - s, L->pw - 12 * s, s);
+        int leg = page >= MP_LEG_ITEMS && page <= MP_LEG_ENEMIES;     /* #149: the legend's pages */
         const char *help = page == MP_QUIT ? "Enter: choose   Esc: back   Q: quit"
-                                           : "Arrows: move / change   Enter: OK   Esc: back";
+                         : leg ? "Up/Down PgUp/PgDn: scroll  Left/Right: entry"
+                               : "Arrows: move / change   Enter: OK   Esc: back";
         int sc = s, hw = tw(help, sc);
         text(u, ren, help, L->px + (L->pw - hw) / 2, mid(L->py + L->ph - L->footer_h, L->footer_h, sc), sc, DIM, 220, L->pw - 8 * s);
     }
@@ -405,6 +430,8 @@ int menu_ui_event(MenuUI *u, const MenuHost *h, const SDL_Event *e, SDL_Window *
         case SDL_CONTROLLER_BUTTON_A:          return nav(u, h, MN_OK);
         case SDL_CONTROLLER_BUTTON_B:          return nav(u, h, MN_BACK);
         case SDL_CONTROLLER_BUTTON_START:      menu_ui_hide(u); return MR_CLOSE;
+        case SDL_CONTROLLER_BUTTON_LEFTSHOULDER:  for (int k = 0; k < u->L.nvis - 1; k++) nav(u, h, MN_UP); return MR_MOVED;     /* a page at a time (#149) */
+        case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: for (int k = 0; k < u->L.nvis - 1; k++) nav(u, h, MN_DOWN); return MR_MOVED;
         default: return MR_NONE;                     /* the pad belongs to the menu while it is up */
         }
     case SDL_MOUSEMOTION: {
