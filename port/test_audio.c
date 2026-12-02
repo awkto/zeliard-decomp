@@ -1110,6 +1110,76 @@ static void t_turbo(void)
     audio_shutdown();
 }
 
+/* #155: --fast-talk's printer plays a blip (effect 05) every 2 ticks.  AdLib keys that note for 17 ticks and the
+ * speaker sounds it for 4, and a request on a sounding blip starts no new attack, so 2-tick requests in the game's
+ * one slot run into one tone.  audio_sfx_pace(2) spaces the requests (a burst handed over at once, as a callback
+ * chunk sees them, still comes out 2 ticks apart) and cuts each blip a tick before the next: every letter is a
+ * blip of its own.  Measured on the rendered WAV in quarter ticks, on the sample-to-sample difference (the tone,
+ * not the DC blocker's slow tail): a blip is a rise through half the run's peak after a fall under a quarter. */
+static int pace_blips(const char *wav, int *first, int *last)
+{
+    FILE *f = fopen(wav, "rb");
+    if (!f) return -1;
+    fseek(f, 0, SEEK_END);
+    long n = (ftell(f) - 44) / 2;
+    fseek(f, 44, SEEK_SET);
+    int16_t *d = malloc((size_t)(n > 0 ? n : 1) * sizeof *d);
+    if (!d || fread(d, 2, (size_t)n, f) != (size_t)n) { fclose(f); free(d); return -1; }
+    fclose(f);
+    const int win = (int)(44100 / audio_int8_hz() / 4);
+    int nw = (int)(n / win), blips = 0, up = 0;
+    double *e = calloc((size_t)(nw > 0 ? nw : 1), sizeof *e), pk = 0;
+    for (int w = 0; w < nw; w++) {
+        double acc = 0;
+        for (int i = 0; i < win; i++) { long k = (long)w * win + i; double v = k ? d[k] - d[k - 1] : 0; acc += v * v; }
+        e[w] = sqrt(acc / win);
+        if (e[w] > pk) pk = e[w];
+    }
+    *first = *last = -1;
+    for (int w = 0; w < nw; w++) {
+        if (!up && e[w] > pk / 2) { up = 1; blips++; if (*first < 0) *first = w; *last = w; }
+        else if (up && e[w] < pk / 4) up = 0;
+    }
+    free(e); free(d);
+    return blips;
+}
+static void t_sfx_pace(void)
+{
+    const double tick = 1000.0 / audio_int8_hz();
+    const int backends[] = { AUDIO_ADLIB, AUDIO_SPEAKER, AUDIO_TANDY };
+    const char *names[] = { "AdLib", "speaker", "Tandy" };
+    for (int b = 0; b < 3; b++) {
+        int first, last;
+        char wslot[64], wpace[64];
+        snprintf(wslot, sizeof wslot, "/tmp/zel_pace_%s_slot.wav", names[b]);
+        snprintf(wpace, sizeof wpace, "/tmp/zel_pace_%s.wav", names[b]);
+        if (audio_init(G_DIR, backends[b], 0) != 0) { CHECK(0, "%s: audio_init", names[b]); continue; }
+        /* the slot, as without the toggle: 8 requests 2 ticks apart */
+        CHECK(audio_dump_open(wslot) == 0, "%s: WAV dump opens", names[b]);
+        audio_advance_ms(10 * tick);
+        for (int k = 0; k < 8; k++) { audio_sfx_request(5); audio_advance_ms(2 * tick); }
+        audio_advance_ms(60 * tick);
+        audio_dump_close();
+        int slot = pace_blips(wslot, &first, &last);
+        /* spaced: the same 8, handed over 4 at a time (one callback chunk is 5.5 ticks) */
+        audio_sfx_pace(2);
+        CHECK(audio_dump_open(wpace) == 0, "%s: WAV dump opens", names[b]);
+        audio_advance_ms(10 * tick);
+        for (int k = 0; k < 2; k++) { for (int j = 0; j < 4; j++) audio_sfx_request(5); audio_advance_ms(8 * tick); }
+        audio_sfx_pace(0);
+        audio_advance_ms(60 * tick);
+        audio_dump_close();
+        int paced = pace_blips(wpace, &first, &last);
+        audio_shutdown();
+        if (backends[b] != AUDIO_TANDY)
+            CHECK(slot < 8, "%s: 2-tick requests in the slot run together (%d blips of 8)", names[b], slot);
+        CHECK(paced == 8, "%s: spaced, every request is a blip of its own (%d of 8)", names[b], paced);
+        /* 2 ticks apart; the first of the second burst can come a tick late (it was not queued yet when its cut was due) */
+        CHECK(paced == 8 && last - first >= 7 * 2 * 4 - 2 && last - first <= 7 * 2 * 4 + 4 + 2,
+              "%s: the blips are 2 ticks apart (%d quarter ticks for 7 gaps)", names[b], last - first);
+    }
+}
+
 int main(int argc, char **argv)
 {
     const char *dir = argc > 1 ? argv[1] : "../zeliard";
@@ -1128,7 +1198,7 @@ int main(int argc, char **argv)
         {"silence/dump", t_silence}, {"intro silence", t_intro_silence},
         {"SN76496 core", t_tandy_chip}, {"MSCJR services", t_tandy_regs},
         {"Tandy pitch", t_tandy_pitch}, {"Tandy streams", t_tandy_streams},
-        {"Tandy backend", t_tandy_backend}, {"turbo", t_turbo},
+        {"Tandy backend", t_tandy_backend}, {"turbo", t_turbo}, {"fast-talk blips", t_sfx_pace},
     };
     for (size_t i = 0; i < sizeof tests / sizeof tests[0]; i++) {
         int before = fails;

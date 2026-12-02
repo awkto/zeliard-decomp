@@ -43,7 +43,7 @@ enum {                                  /* what a row is bound to (the host's sw
     MI_TOUCH_HAPTICS, MI_ORIENTATION,   /* mobile (#139 step 2): vibrate on press; portrait / landscape */
     MI_SPLIT,                           /* #143: split step (a step in two pictures, scenery first) */
     MI_FIX_FEATHER,                     /* #150: the Kioku Feather goes to the last sage */
-    MI_FAST_TALK,                       /* #148: fast shops and talk (text at once, waits faster) */
+    MI_FAST_TALK,                       /* #148: fast shops and talk (text typed 3x as fast #155, waits faster) */
     MI_MODERN_UI,                       /* #152: Modern UI (no keyboard needed in play; the speed's - / +, #145) */
     MI_MODERN_CTL,                      /* #154: Modern controls (JUMP its own button, Up only doors / ladders, Xbox-style layout) */
     MI_SPEED_STRIP,                     /* #154: the touch - SPEED n + strip back on screen (Modern UI; hidden by default) */
