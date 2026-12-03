@@ -35,7 +35,7 @@
 
 #define SMOOTH_MAX_PX 24        /* a per-object move larger than this (3 cells) is a jump */
 
-/* The modes T cycles through (#138), the config's smooth=0..3 (old smooth=0/1 = off / camera):
+/* The modes T cycles through (#138, #161), the config's smooth=0..4 (old smooth=0/1 = off / camera):
  *   CAMERA  the slide described above, as #127/#131 built it: every offset (world, hero, enemies, shots,
  *           spells, fixtures) is spread over the one step it happened in, linearly.  An enemy that moves a
  *           cell every 4th step glides for one step and then stands for three.
@@ -48,13 +48,18 @@
  *           under the hero.  Objects are shown up to (pace - 1) / pace of a cell behind the sim (never ahead).
  *   SOFT    every offset of the CAMERA slide eases out over the first SMOOTH_SOFT_SPAN of the step and holds
  *           the rest: the world and the sprites land on the original's cells together, every step, so the
- *           original's step rhythm stays visible but nothing jumps 8 px between two pictures. */
-enum { SMOOTH_OFF = 0, SMOOTH_CAMERA, SMOOTH_FULL, SMOOTH_SOFT, SMOOTH_MODES };
+ *           original's step rhythm stays visible but nothing jumps 8 px between two pictures.
+ *   HYBRID  (#161) the camera's slide, linear, for the world, the hero, the moving fixtures and the town's
+ *           backdrop strips (a held key scrolls at a constant 1 px a refresh at speed 6 on 120 Hz), while each
+ *           enemy, shot, spell and town NPC makes its OWN cell move (its offset less the world's) on SOFT's
+ *           ease-out: enemies hop on the game's beat while riding a steady world.  Objects are matched as in
+ *           SOFT; the hero follows the camera, so he stays locked to the scroll. */
+enum { SMOOTH_OFF = 0, SMOOTH_CAMERA, SMOOTH_FULL, SMOOTH_SOFT, SMOOTH_HYBRID, SMOOTH_MODES };
 #define SMOOTH_CADENCE_MAX 4    /* FULL: the longest pace (steps per move) a glide is spread over */
 #define SMOOTH_SOFT_SPAN 0.6    /* SOFT: the share of the step the ease takes */
-/* the OSD name of a mode ("OFF", "CAMERA", "FULL", "SOFT"); anything else is "OFF" */
+/* the OSD name of a mode ("OFF", "CAMERA", "FULL", "SOFT", "HYBRID"); anything else is "OFF" */
 const char *smooth_mode_name(int mode);
-/* the next mode T selects: off -> camera -> full -> soft -> off */
+/* the next mode T selects: off -> camera -> full -> soft -> hybrid -> off */
 int  smooth_mode_next(int mode);
 /* SOFT's progress curve: 0 at t <= 0, 1 at t >= SMOOTH_SOFT_SPAN, an ease-out (1 - (1 - u)^2) between */
 double smooth_soft_curve(double t);
@@ -114,7 +119,9 @@ void smooth_town_reset(SmoothTown *s);
 /* the offsets `start` leaves at progress t (what smooth_at does for a cavern Smooth) */
 void smooth_ofs_at(const SmoothOfs *start, double t, SmoothOfs *out);
 /* the offsets of a step of mode `mode` at progress t: CAMERA is smooth_ofs_at, SOFT the same on
- * smooth_soft_curve(t), FULL runs each from `start` to `end` (which need not be 0) */
+ * smooth_soft_curve(t), FULL runs each from `start` to `end` (which need not be 0), HYBRID is CAMERA for the
+ * world, hero, fixtures and backdrop strips and, for each enemy / shot / spell / NPC, the world's part at t plus
+ * its own part (its offset less wx / wy) at smooth_soft_curve(t) */
 void smooth_eval(int mode, const SmoothOfs *start, const SmoothOfs *end, double t, SmoothOfs *out);
 
 void smooth_reset(Smooth *s);               /* forget history: a map change, a menu, fast-forward */
@@ -144,5 +151,31 @@ int    smooth_frame_due(double deadline, double ts, double eps);
 int    smooth_frames_to(double deadline, double ts0, double period, double eps);
 /* progress of a slide begun at frame ts0 and spread over `frames` frames, at the frame beginning at ts */
 double smooth_frame_progress(double ts, double ts0, int frames, double period);
+
+
+/* ---- display-locked pacing on the native builds (#161) ----
+ * fclock.c gives the native builds a display frame clock (Android: AChoreographer; desktop: the vsync'd present, or a
+ * timer grid at the display's period).  These are its pure, SDL-free parts. */
+/* "Lock step to display": the refreshes a step of `step_ms` lasts when each one is a whole number of refreshes of
+ * `refresh_ms` (round to nearest, at least 1).  Speed 6 (67.6 ms) on 120 Hz: 8; on 60 Hz: 4. */
+int    smooth_lock_frames(double step_ms, double refresh_ms);
+/* ...and the steps a second the game then runs at (1000 / (frames * refresh_ms)); 0 for a bad period */
+double smooth_lock_rate(double step_ms, double refresh_ms);
+/* A 32-bit `long` frame time (AChoreographer_postFrameCallback on a 32-bit ABI) back to 64 bits: the latest time
+ * at or before `now_ns` whose low 32 bits are `low` (valid while the frame is under 4.29 s old) */
+int64_t smooth_ts_unwrap32(int64_t now_ns, uint32_t low);
+/* A frame grid: frame `no` began at `ts` ms, one every `period` ms.  The timer source of fclock.c and its tests. */
+typedef struct SmoothGrid { double ts, period; uint32_t no; } SmoothGrid;
+/* the newest frame begun at time t (never before g->no), and the time frame `no` begins */
+uint32_t smooth_grid_frame_at(const SmoothGrid *g, double t);
+double   smooth_grid_time_of(const SmoothGrid *g, uint32_t no);
+
+/* ---- the wipe split (#161): split_step=2 ----
+ * The DOSBox builds' bottom-first tear: the first picture of a step is the previous one with the new step's
+ * picture below a row of the playfield; the whole new picture follows one refresh later.  The band's height
+ * changes per step, pseudo-random but fixed by the step's number, 25..75 % of the playfield's `rows`. */
+int smooth_wipe_rows(uint32_t step, int rows);
+/* the split step's styles (the menu's Split step row, split_step= in the config) */
+enum { SPLIT_OFF = 0, SPLIT_SPRITES, SPLIT_WIPE, SPLIT_MODES };
 
 #endif

@@ -39,6 +39,7 @@ const char *smooth_mode_name(int mode)
     case SMOOTH_CAMERA: return "CAMERA";
     case SMOOTH_FULL:   return "FULL";
     case SMOOTH_SOFT:   return "SOFT";
+    case SMOOTH_HYBRID: return "HYBRID";
     default:            return "OFF";
     }
 }
@@ -157,7 +158,7 @@ static void obj_ofs(int mode, const SmoothPos *prev, const SmoothPos *cur, int f
 static int same_obj(int mode, const SmoothPos *prev, const SmoothPos *cur)
 {
     if (!prev->ok || !cur->ok) return 0;
-    if (mode == SMOOTH_FULL || mode == SMOOTH_SOFT) return (prev->type & 0x1F) == (cur->type & 0x1F);
+    if (mode == SMOOTH_FULL || mode == SMOOTH_SOFT || mode == SMOOTH_HYBRID) return (prev->type & 0x1F) == (cur->type & 0x1F);
     return prev->type == cur->type;
 }
 
@@ -187,7 +188,7 @@ void smooth_step_mode(Smooth *s, const Game *g, int mode)
 {
     Smooth cur;
     memset(&cur, 0, sizeof cur);
-    if (mode != SMOOTH_FULL && mode != SMOOTH_SOFT) mode = SMOOTH_CAMERA;
+    if (mode != SMOOTH_FULL && mode != SMOOTH_SOFT && mode != SMOOTH_HYBRID) mode = SMOOTH_CAMERA;
     cur.mode = mode;
     cur.have = 1; cur.map = g->map;
     cur.scroll_col = g->scroll_col; cur.scroll_row = g->scroll_row & 0x3F;
@@ -269,9 +270,26 @@ void smooth_at(const Smooth *s, double t, SmoothOfs *out) { smooth_eval(s->mode,
 /* FULL: each offset runs from start to end (end + the part of start - end still to go) */
 static int full_at(int s, int e, double t) { return e + smooth_remaining(s - e, t); }
 
+/* HYBRID: an object's offset `o` is the world's slide (w, linear at t) plus its own move (o - w, eased at s) */
+static int hybrid_at(int o, int w, double t, double s) { return smooth_remaining(w, t) + smooth_remaining(o - w, s); }
+
 void smooth_eval(int mode, const SmoothOfs *a, const SmoothOfs *e, double t, SmoothOfs *out)
 {
     if (mode == SMOOTH_SOFT) { smooth_ofs_at(a, smooth_soft_curve(t), out); return; }
+    if (mode == SMOOTH_HYBRID) {
+        const double s = smooth_soft_curve(t);
+        smooth_ofs_at(a, t, out);           /* world, hero, fixtures, backdrop strips: linear */
+        for (int i = 0; i < MAX_OBJS; i++) { out->ox[i] = hybrid_at(a->ox[i], a->wx, t, s); out->oy[i] = hybrid_at(a->oy[i], a->wy, t, s); }
+        for (int i = 0; i <= MAX_SHOTS; i++) { out->sx[i] = hybrid_at(a->sx[i], a->wx, t, s); out->sy[i] = hybrid_at(a->sy[i], a->wy, t, s); }
+        for (int i = 0; i < 4; i++) { out->mx[i] = hybrid_at(a->mx[i], a->wx, t, s); out->my[i] = hybrid_at(a->my[i], a->wy, t, s); }
+        for (int i = 0; i < SMOOTH_NPCS; i++) out->nx[i] = hybrid_at(a->nx[i], a->wx, t, s);
+        out->active = 0;
+        if (a->active && t < 1) {
+            SmoothOfs z; memset(&z, 0, sizeof z);
+            out->active = !smooth_same(out, &z);
+        }
+        return;
+    }
     if (mode != SMOOTH_FULL) { smooth_ofs_at(a, t, out); return; }
     out->active = 0;
     out->wx = full_at(a->wx, e->wx, t); out->wy = full_at(a->wy, e->wy, t);
@@ -323,7 +341,7 @@ void smooth_town_step_mode(SmoothTown *s, const Town *t, int mode)
 {
     SmoothTown cur;
     memset(&cur, 0, sizeof cur);
-    if (mode != SMOOTH_FULL && mode != SMOOTH_SOFT) mode = SMOOTH_CAMERA;
+    if (mode != SMOOTH_FULL && mode != SMOOTH_SOFT && mode != SMOOTH_HYBRID) mode = SMOOTH_CAMERA;
     cur.mode = mode;
     cur.have = 1; cur.map = t->map; cur.index = t->map->index;
     cur.scroll_col = t->scroll_col; cur.back_steps = t->back_steps; cur.hero_c = t->hero_scr_col;
@@ -367,4 +385,48 @@ void smooth_town_step_mode(SmoothTown *s, const Town *t, int mode)
     }
     else for (int i = 0; i < SMOOTH_NPCS; i++) cur.gnpc[i].since = 0xFF;
     *s = cur;
+}
+
+/* ------------------------------------------------------------------ display-locked pacing (#161) */
+int smooth_lock_frames(double step_ms, double refresh_ms)
+{
+    if (refresh_ms <= 0 || step_ms <= 0) return 1;
+    int n = (int)(step_ms / refresh_ms + 0.5);
+    return n < 1 ? 1 : n;
+}
+
+double smooth_lock_rate(double step_ms, double refresh_ms)
+{
+    if (refresh_ms <= 0 || step_ms <= 0) return 0;
+    return 1000.0 / (smooth_lock_frames(step_ms, refresh_ms) * refresh_ms);
+}
+
+int64_t smooth_ts_unwrap32(int64_t now_ns, uint32_t low)
+{
+    uint32_t back = (uint32_t)now_ns - low;             /* how far the frame is behind now, mod 2^32 */
+    return now_ns - (int64_t)back;
+}
+
+uint32_t smooth_grid_frame_at(const SmoothGrid *g, double t)
+{
+    if (g->period <= 0 || t <= g->ts) return g->no;
+    double k = (t - g->ts) / g->period;
+    if (k > 4e9) k = 4e9;
+    return g->no + (uint32_t)k;
+}
+
+double smooth_grid_time_of(const SmoothGrid *g, uint32_t no)
+{
+    return g->ts + (double)(int32_t)(no - g->no) * g->period;
+}
+
+/* ------------------------------------------------------------------ the wipe split (#161) */
+int smooth_wipe_rows(uint32_t step, int rows)
+{
+    if (rows <= 0) return 0;
+    uint32_t h = step * 2654435761u;                    /* Knuth's multiplicative hash, then a xorshift mix */
+    h ^= h >> 15; h *= 0x2C1B3C6Du; h ^= h >> 12;
+    int lo = (rows + 3) / 4, hi = rows * 3 / 4;         /* 25 .. 75 % */
+    if (hi < lo) hi = lo;
+    return lo + (int)(h % (uint32_t)(hi - lo + 1));
 }

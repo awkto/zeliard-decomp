@@ -29,6 +29,7 @@
 #include "playthrough.h"
 #include "present.h"
 #include "smooth.h"
+#include "fclock.h"                     /* #161: the native builds' display frame clock */
 #include "mapview.h"
 #include "restore.h"
 #include "speed.h"
@@ -223,7 +224,14 @@ typedef struct {
     uint8_t name_q[24]; int name_qn;    /* #152: FF29 bytes still to type into the sage's name box, one a poll */
     int sage_was;                       /* #152: shop_text_entry at the last town poll (its rise offers the default name) */
     int pic_x, pic_y, pic_w, pic_h;     /* #152: where the game picture went in the window (the hint line sits on it) */
-    int split;                          /* #143 split step (opt-in, presentation only): a step in two pictures, see split_out */
+    int split;                          /* #143 split step (presentation only): SPLIT_OFF / SPLIT_SPRITES (#143) / SPLIT_WIPE (#161), see split_out */
+    int smooth_lock;                    /* #161 "Lock step to display": each step lasts a whole number of refreshes (lock_frames) */
+    /* #161 the native display frame clock (fclock.h), while fc_active: the frame being drawn, its time, and whether a picture
+     * has gone out in it yet; the lock's frames (the step's first and the one the wait ends in); a step's first frame */
+    uint32_t fc_no, lk_step, lk_due, sm_f0;
+    double fc_ts;
+    int fc_fresh, lk_armed;
+    uint64_t fc_miss_pc;
     int fix_feather;                    /* #150 (opt-in, gameplay): the Kioku Feather goes to the furthest sage met, see game_feather_map */
     int fast_talk;                      /* #148 (opt-in, pacing only): shop text at once, shop waits and dissolves faster, see fast_phase */
     /* #126 the wide (16:10) cavern view, opt-in, presentation only: `wide` is the setting (W), wfb the
@@ -1132,24 +1140,48 @@ static void filter_set(App *a, int f)
     PREFS_CHANGED(a);
 }
 
-/* T: the smooth scrolling mode (off -> camera -> full -> soft -> off, #138) */
+/* #161: the native display frame clock runs while smooth scrolling or the step lock wants it (fc_active says when it paces) */
+static void fclock_follow(const App *a)
+{
+#ifndef __EMSCRIPTEN__
+    fclock_want((a->smooth || a->smooth_lock) && !a->headless && !a->trace_f);
+#else
+    (void)a;
+#endif
+}
+
+/* T: the smooth scrolling mode (off -> camera -> full -> soft -> hybrid -> off, #138, #161) */
 static void smooth_set(App *a, int mode)
 {
     a->smooth = mode;
     a->sm_live = 0; smooth_reset(&a->sm); smooth_town_reset(&a->tsm);
     fprintf(stderr, "[video] smooth scrolling: %s\n", smooth_mode_name(a->smooth));
     statekeys_osd(&a->sk, "SMOOTH: %s", smooth_mode_name(a->smooth));
+    fclock_follow(a);
+    PREFS_CHANGED(a);
+}
+
+/* #161 "Lock step to display" (the menu's Display row; --smooth-lock, smooth_lock= in the config): presentation pacing
+ * only (the step sequence is the engine's; only its wall-clock pace moves to a whole number of refreshes), applies live */
+static void smooth_lock_set(App *a, int on)
+{
+    a->smooth_lock = on != 0;
+    a->lk_armed = 0; a->lk_step = a->lk_due = 0;
+    fprintf(stderr, "[video] lock step to display: %s\n", a->smooth_lock ? "on" : "off");
+    statekeys_osd(&a->sk, "LOCK STEP TO DISPLAY: %s", a->smooth_lock ? "ON" : "OFF");
+    fclock_follow(a);
     PREFS_CHANGED(a);
 }
 
 #ifdef ZEL_MENU
 /* #143 split step (the menu's Display row; --split-step, split_step= in the config): presentation only, applies live */
-static void split_set(App *a, int on)
+static const char *const SPLIT_NAME[SPLIT_MODES] = { "off", "sprites", "wipe" };
+static void split_set(App *a, int v)
 {
-    a->split = on != 0;
+    a->split = v >= SPLIT_OFF && v < SPLIT_MODES ? v : SPLIT_OFF;
     a->split_now = a->split_pend = 0;
-    fprintf(stderr, "[video] split step: %s\n", a->split ? "on" : "off");
-    statekeys_osd(&a->sk, "SPLIT STEP: %s", a->split ? "ON" : "OFF");
+    fprintf(stderr, "[video] split step: %s\n", SPLIT_NAME[a->split]);
+    statekeys_osd(&a->sk, "SPLIT STEP: %s", a->split == SPLIT_WIPE ? "WIPE" : a->split ? "SPRITES" : "OFF");
     PREFS_CHANGED(a);
 }
 
@@ -1217,6 +1249,10 @@ static void aspect_set(App *a, int square)
 #endif
 
 static void present_out(App *a, int sw, int sh, int dump);
+static char pres_kind;                  /* #161 --smooth-log: what the next present is (SM V), 0 = a step's or a held picture */
+#ifndef __EMSCRIPTEN__
+static int fc_active(const App *a);
+#endif
 static void present_frame(App *a, int sw, int sh)
 {
     a->pf_w = sw; a->pf_h = sh; a->pf_zoom = a->zoomable;
@@ -1388,8 +1424,23 @@ static void present_out(App *a, int sw, int sh, int dump)
 #else
     (void)dump;
 #endif
-    if (lat_f) { double t = lat_now(); SDL_RenderPresent(a->ren); lat_log("P %c %.3f", lat_held ? 'H' : 'F', lat_now() - t); }
-    else SDL_RenderPresent(a->ren);
+    {
+        const double t0 = lat_now();
+        SDL_RenderPresent(a->ren);
+        const double t1 = lat_now();
+        const char kind = pres_kind ? pres_kind : lat_held ? 'H' : 'F';
+        pres_kind = 0;
+        /* #161: the frame the picture went out in (0 without the frame clock), so a log shows refreshes, not only ms */
+        if (lat_f) lat_log("P %c %.3f f=%u", lat_held ? 'H' : 'F', t1 - t0, a->fc_no);
+        /* --smooth-log, smooth on or off: one SM V line per picture (its kind: F a step's, I a slide's, H held, 1 / 2 the
+         * split's parts), its frame and the frame's time, and the slide's world and hero offsets */
+        if (a->smlog) fprintf(stderr, "SM V %.3f %u %c %d %d %d %d %.3f %.3f\n", t0, a->fc_no, kind, a->sm_ofs.wx, a->sm_ofs.wy,
+                              a->sm_ofs.hx, a->sm_ofs.hy, a->fc_ts, t1 - t0);
+#ifndef __EMSCRIPTEN__
+        if (fc_active(a)) fclock_presented(t0, t1, a->fc_no);
+#endif
+        a->fc_fresh = 0;
+    }
 }
 
 #ifndef __EMSCRIPTEN__
@@ -1453,7 +1504,8 @@ static void resume_now(App *a)
 static void speed_apply(App *a, int ff33);
 
 static const char *const MENU_ZOOM_WIDE[4] = { "Normal", "Cropped", "Zoom-out 1", "Zoom-out 2" };
-static const char *const MENU_SMOOTH[4] = { "Off", "Camera", "Full", "Soft" };
+static const char *const MENU_SMOOTH[SMOOTH_MODES] = { "Off", "Camera", "Full", "Soft", "Hybrid" };
+static const char *const MENU_SPLIT[SPLIT_MODES] = { "Off", "Sprites", "Wipe" };
 static const char *const MENU_VIDEO[VID_COUNT] = { "MCGA / VGA", "CGA", "CGA 2-colour", "EGA", "Hercules", "Tandy" };
 static const char *const MENU_AUDIO[3] = { "AdLib", "PC speaker", "Tandy" };
 static const char *const MENU_TOUCH[3] = { "Auto", "On", "Off" };
@@ -1504,6 +1556,7 @@ static int mh_get(void *ctx, int id, int arg)
     case MI_WIDE:          return a->wide;
     case MI_SMOOTH:        return a->smooth;
     case MI_SPLIT:         return a->split;
+    case MI_SMOOTH_LOCK:   return a->smooth_lock;
     case MI_FIX_FEATHER:   return a->fix_feather;
     case MI_FAST_TALK:     return a->fast_talk;
     case MI_MODERN_UI:     return a->modern_ui;
@@ -1536,6 +1589,7 @@ static void mh_set(void *ctx, int id, int arg, int v)
     case MI_WIDE:       if ((v != 0) != (a->wide != 0)) wide_toggle(a); break;
     case MI_SMOOTH:     smooth_set(a, v); break;
     case MI_SPLIT:      split_set(a, v); break;
+    case MI_SMOOTH_LOCK: smooth_lock_set(a, v); break;
     case MI_FIX_FEATHER: fix_feather_set(a, v); break;
     case MI_FAST_TALK:  fast_talk_set(a, v); break;
     case MI_MODERN_UI:  modern_ui_set(a, v); break;
@@ -1569,6 +1623,7 @@ static int mh_count(void *ctx, int id)
     case MI_VIDEO:     return VID_COUNT;
     case MI_ZOOM:      return menu_wide_zoom(a) ? ZOOM_LEVELS : 2;
     case MI_SMOOTH:    return SMOOTH_MODES;
+    case MI_SPLIT:     return SPLIT_MODES;
     case MI_AUDIO_DEV: return 3;
     default:           return 0;
     }
@@ -1586,7 +1641,16 @@ static void mh_text(void *ctx, int id, int arg, int v, char *out, size_t n)
     case MI_VIDEO:      snprintf(out, n, "%s%s", v >= 0 && v < VID_COUNT ? MENU_VIDEO[v] : "?", v != a->video ? " (next start)" : ""); break;
     case MI_ASPECT:     snprintf(out, n, "%s", v ? "1:1 square" : "4:3"); break;
     case MI_ZOOM:       snprintf(out, n, "%s", menu_wide_zoom(a) ? MENU_ZOOM_WIDE[v & 3] : v ? "Cropped" : "Off"); break;
-    case MI_SMOOTH:     snprintf(out, n, "%s", MENU_SMOOTH[v & 3]); break;
+    case MI_SMOOTH:     snprintf(out, n, "%s", MENU_SMOOTH[v >= 0 && v < SMOOTH_MODES ? v : 0]); break;
+    case MI_SPLIT:      snprintf(out, n, "%s", MENU_SPLIT[v >= 0 && v < SPLIT_MODES ? v : 0]); break;
+    case MI_SMOOTH_LOCK: {  /* #161: the steps a second the game runs at, locked and not (speed 6 on 120 Hz: 15.0, +1.4 %) */
+        double step = a->frame_ms, ref = a->smooth_lock || a->smooth ? fclock_period() : a->disp_ms;
+        if (ref <= 0) ref = 1000.0 / 60;
+        double lr = smooth_lock_rate(step, ref), fr = step > 0 ? 1000.0 / step : 0;
+        if (v) snprintf(out, n, "On, %.1f/s (%+.1f%%)", lr, fr > 0 ? (lr / fr - 1) * 100 : 0);
+        else snprintf(out, n, "Off (%.1f/s)", fr);
+        break;
+    }
     case MI_AUDIO_DEV:  snprintf(out, n, "%s%s", v >= 0 && v < 3 ? MENU_AUDIO[v] : "?", v != a->audio_cur ? " (next start)" : ""); break;
     case MI_SPEED:      snprintf(out, n, "%d%s", v, v == SPEED_DIGIT(SPEED_PLAYER_DEFAULT) ? " (default)" : ""); break;
     case MI_TOUCH_MODE: snprintf(out, n, "%s", MENU_TOUCH[v >= 0 && v < 3 ? v : 0]); break;
@@ -1612,6 +1676,7 @@ static int mh_enabled(void *ctx, int id, int arg)
     case MI_WIDE:      return a->video == VID_MCGA;
 #ifdef __EMSCRIPTEN__
     case MI_SPLIT:     return 0;               /* the web build has no display-refresh present yet (#143) */
+    case MI_SMOOTH_LOCK: return 0;             /* #161: the native frame clock's; the web's frames already pace smooth */
 #endif
     default:           return 1;
     }
@@ -2084,6 +2149,24 @@ static double smlog_vs(void)
 /* the clock of one display frame = the time its requestAnimationFrame callback began.  A picture drawn now goes out with the
  * frame whose callback we are in (we woke from it), else with the next one; 0 when there is no frame clock (native, a hidden tab) */
 #define SM_EPS_MS 2.0                   /* a step due this soon after a frame began is begun by that frame */
+#ifndef __EMSCRIPTEN__
+/* #161: does the native display frame clock pace this wait?  Smooth scrolling or the step lock is on, in a window, with a
+ * picture to hold, and not in fast-forward (its own pace) */
+static int fc_active(const App *a)
+{
+    return (a->smooth || a->smooth_lock) && a->ren && !a->headless && !a->trace_f && !a->turbo && a->pf_w > 0;
+}
+static int lock_active(const App *a) { return a->smooth_lock && fc_active(a); }
+#endif
+/* the display period the slide is spread with: the web's measured frames, the native frame clock's */
+static double fc_period(const App *a)
+{
+#ifdef __EMSCRIPTEN__
+    return a->vs.period;
+#else
+    (void)a; return fclock_period();
+#endif
+}
 static double vs_slot(App *a)
 {
 #ifdef __EMSCRIPTEN__
@@ -2095,7 +2178,7 @@ static double vs_slot(App *a)
     if (ts != a->vs.last) smooth_vsync_update(&a->vs, ts);
     return a->sm_woke == 1 ? ts : ts + a->vs.period;
 #else
-    (void)a; return 0;
+    return fc_active(a) ? a->fc_ts : 0;   /* #161: the frame being drawn (a picture drawn now goes out with it) */
 #endif
 }
 /* an SDL_GetPerformanceCounter() deadline in the frame clock's milliseconds */
@@ -2139,14 +2222,24 @@ static int smooth_tick(App *a, Game *g, Uint64 next, double period_ms)
         if (a->sm_woke != 1) return 0;
         if (slot <= a->sm_drawn_ts) { smlog_skip(a, 'd', 0); return 0; }
         if (!a->sm_frames) {
-            a->sm_frames = smooth_frames_to(deadline_ms(next), a->sm_ts0, a->vs.period, SM_EPS_MS);
-            if (a->smlog) fprintf(stderr, "SM K %.3f %u %d %.3f %.4f\n", smlog_ms(a), a->sm_step_no, a->sm_frames, a->sm_ts0, a->vs.period);
+#ifndef __EMSCRIPTEN__
+            if (lock_active(a)) a->sm_frames = smooth_lock_frames(period_ms, fc_period(a));   /* #161: the step's own length */
+            else
+#endif
+            a->sm_frames = smooth_frames_to(deadline_ms(next), a->sm_ts0, fc_period(a), SM_EPS_MS);
+            if (a->smlog) fprintf(stderr, "SM K %.3f %u %d %.3f %.4f\n", smlog_ms(a), a->sm_step_no, a->sm_frames, a->sm_ts0, fc_period(a));
         }
+#ifdef __EMSCRIPTEN__
         double p = smooth_frame_progress(slot, a->sm_ts0, a->sm_frames, a->vs.period);
+#else
+        /* #161: native frames are counted (a refresh is a refresh even if its callback came late) */
+        double p = smooth_progress((double)(int32_t)(a->fc_no - a->sm_f0), (double)a->sm_frames);
+#endif
         SmoothOfs v;
         smooth_tick_eval(a, town, p, &v);
         if (smooth_same(&v, &a->sm_ofs)) { smlog_skip(a, 's', p); return 0; }
         a->sm_ofs = v;
+        pres_kind = 'I';
         if (town) town_draw(a, &a->sh.town, &v); else cavern_draw(a, g, &v);
         smlog_present(a, p, &v, 0);
         a->sm_presents++;
@@ -2161,12 +2254,32 @@ static int smooth_tick(App *a, Game *g, Uint64 next, double period_ms)
     smooth_tick_eval(a, town, prog, &o);
     if (smooth_same(&o, &a->sm_ofs)) { smlog_skip(a, 's', prog); return 0; }
     a->sm_ofs = o;
+    pres_kind = 'I';
     if (town) town_draw(a, &a->sh.town, &o); else cavern_draw(a, g, &o);
     smlog_present(a, prog, &o, 0);
     a->sm_last_pc = now;
     a->sm_presents++;
     return 1;
 }
+
+#ifndef __EMSCRIPTEN__
+/* #161: arm the lock for a wait that ends `n` refreshes after the step's first (the first lock, or one after a stall or a
+ * pause, counts from the frame now), and after it, note the frame the new step begins in */
+static void lock_arm(App *a, int n)
+{
+    int32_t since = (int32_t)(a->fc_no - a->lk_step);
+    if (!a->lk_step || since < 0 || since > 4 * n + 4) a->lk_step = a->fc_no;
+    a->lk_due = a->lk_step + (uint32_t)n; a->lk_armed = 1;
+    if (a->smlog) fprintf(stderr, "SM L %.3f %u from=%u due=%u frames=%d period=%.4f src=%s\n", smooth_now_ms(), a->sm_step_no,
+                          a->lk_step, a->lk_due, n, fclock_period(), fclock_source_name());
+}
+static void lock_done(App *a)
+{
+    int ok = a->lk_armed;
+    a->lk_armed = 0;
+    a->lk_step = ok && (int32_t)(a->fc_no - a->lk_due) <= 0 ? a->lk_due : a->fc_no;
+}
+#endif
 
 /* Wait until `*stop`, pumping events; while paused, keep pumping and hold the frame clock so resuming does not
  * fast-forward.  `*next` is the frame's own deadline: the slide of smooth mode is measured against it, and a
@@ -2182,7 +2295,11 @@ static void frame_wait_to(App *a, Game *g, Uint64 *next, Uint64 *stop)
         int di = SDL_GetWindowDisplayIndex(a->win);
         a->disp_ms = (di >= 0 && SDL_GetCurrentDisplayMode(di, &dm) == 0 && dm.refresh_rate >= 30 && dm.refresh_rate <= 500)
                    ? 1000.0 / dm.refresh_rate : 1000.0 / 60;
+        fclock_set_nominal(a->disp_ms);
+        if (fclock_forced() || fclock_source() == FCLOCK_CHOREO) a->disp_ms = fclock_period();   /* #161: the clock knows better */
     }
+    /* #161: a real wait (not the shop's events-only call) is paced by the display frame clock while it is active */
+    const int fc_wait = !a->headless && (int64_t)(*stop - SDL_GetPerformanceCounter()) > 0;
 #endif
     for (;;) {
         pump_events(a, g);
@@ -2217,9 +2334,39 @@ static void frame_wait_to(App *a, Game *g, Uint64 *next, Uint64 *stop)
 #ifndef __EMSCRIPTEN__
         /* #143 split step: the second picture (the whole step) one display refresh after the first (the scenery).  The
          * deadline is untouched, so the step rate is too; split_wanted only splits when there is room for it. */
-        if (a->split_pend) {
+        if (a->split_pend && !(fc_wait && fc_active(a))) {
             double since = (double)(now - a->pres_pc) * 1000.0 / (double)freq;
-            if (due || a->turbo || since >= a->disp_ms) { a->split_pend = 0; if (a->ren && a->pf_w > 0) present_hold(a, 1); continue; }
+            if (due || a->turbo || since >= a->disp_ms) { a->split_pend = 0; if (a->ren && a->pf_w > 0) { pres_kind = '2'; present_hold(a, 1); } continue; }
+        }
+#endif
+#ifndef __EMSCRIPTEN__
+        if (fc_wait && fc_active(a)) {
+            /* #161 the display frame clock paces the wait: one picture per refresh (the step's, a slide's, the split's second
+             * part or the held one), and the step begins in the first refresh at or past its deadline (or, locked, exactly
+             * lock_frames refreshes after the last step began).  No present is held back near the deadline any more: the
+             * frames are known, so the step's picture goes out in the refresh after the last held one. */
+            if (!a->fc_fresh) {
+                uint32_t no; double ts;
+                if (fclock_wait(a->fc_no, a->disp_ms + 2.0, &no, &ts)) {
+                    if (a->smlog && no - a->fc_no > 1 && a->fc_no) fprintf(stderr, "SM M %.3f %u %u\n", smlog_ms(a), a->fc_no, no - a->fc_no - 1);
+                    a->fc_no = no; a->fc_ts = ts; a->fc_fresh = 1; a->fc_miss_pc = 0;
+                } else {                                 /* no frame (the screen is off, the clock failed): the timer, after 50 ms */
+                    Uint64 pc = SDL_GetPerformanceCounter();
+                    if (!a->fc_miss_pc) a->fc_miss_pc = pc;
+                    if (pc >= *stop && (double)(pc - a->fc_miss_pc) * 1000.0 / (double)freq > 50.0) { a->lk_armed = 0; break; }
+                    continue;
+                }
+            }
+            if (a->lk_armed && a->smooth_lock) due = (int32_t)(a->fc_no - a->lk_due) >= 0;
+            else due = smooth_frame_due(deadline_ms(*stop), a->fc_ts, SM_EPS_MS);
+            if (due) { a->split_pend = 0; break; }       /* the step's picture goes out in this frame */
+            a->sm_woke = 1;
+            if (a->split_pend) { a->split_pend = 0; pres_kind = '2'; present_hold(a, 1); continue; }
+            if (a->pic_pend) { present_hold(a, 1); continue; }
+            if (!((a->scene == 1 || a->scene == 2) && g && smooth_tick(a, g, *next, frame_period_ms(a, a->frame_ms))))
+                present_hold(a, 0);
+            a->fc_fresh = 0;
+            continue;
         }
 #endif
         const int sm_scene = (a->scene == 1 || a->scene == 2) && g && a->smooth && !a->turbo;
@@ -2293,6 +2440,17 @@ static void frame_wait_period(App *a, Game *g, Uint64 *next, double ms)
     Uint64 freq = SDL_GetPerformanceFrequency();
     *next = frame_clock_base(a, next);
     *next += (Uint64)(ms / 1000.0 * (double)freq);
+#ifndef __EMSCRIPTEN__
+    if (lock_active(a) && (int64_t)(*next - SDL_GetPerformanceCounter()) > 0) {
+        /* #161 "Lock step to display": the step lasts exactly lock_frames refreshes from the one the last step began in.  The
+         * timer deadline stays only as the fallback for a clock that stops; afterwards the timer owes nothing. */
+        lock_arm(a, smooth_lock_frames(ms, fclock_period()));
+        frame_wait_to(a, g, next, next);
+        lock_done(a);
+        *next = SDL_GetPerformanceCounter();
+        return;
+    }
+#endif
     frame_wait_to(a, g, next, next);
 }
 static void frame_wait(App *a, Game *g, Uint64 *next) { frame_wait_period(a, g, next, frame_period_ms(a, a->frame_ms)); }
@@ -2428,10 +2586,17 @@ static void usage(void)
         "                ring follows at once); boss rooms, towns and menus keep the original (never with --trace)\n"
         "  --smooth      slide the cavern or town scroll, parallax layers, hero, NPCs, enemies and shots between game steps (= --smooth=1)\n"
         "  --smooth=N    smooth scrolling mode: 0 off, 1 camera (each move slides over its own step), 2 full (enemies, shots and NPCs\n"
-        "                also glide at their own pace), 3 soft (everything eases onto its cell early in the step); T cycles them\n"
-        "  --split-step  show each cavern / town step in two pictures a display refresh apart, the scenery first and the\n"
-        "                sprites with the second, as the DOSBox builds do (presentation only; split_step= in the config;\n"
-        "                on by default in the native builds: --no-split-step or --split-step=0 turns it off)\n"
+        "                also glide at their own pace), 3 soft (everything eases onto its cell early in the step), 4 hybrid (the\n"
+        "                camera slides linearly, enemies, shots and NPCs ease their own moves); T cycles them\n"
+        "  --smooth-lock, --no-smooth-lock  lock step to display: each step lasts a whole number of display refreshes\n"
+        "                (speed 6 on 120 Hz: 8, so the game runs 1.4%% fast), paced by the display's frame clock\n"
+        "                (presentation pacing only; smooth_lock= in the config, off by default; ZEL_DISPLAY_HZ=N, test only,\n"
+        "                simulates an N Hz display)\n"
+        "  --split-step[=0|1|2|sprites|wipe]  show each cavern / town step in two pictures a display refresh apart:\n"
+        "                1 sprites: the scenery first and the sprites with the second; 2 wipe: a band at the bottom of the\n"
+        "                playfield first (its height varies per step), as the DOSBox builds tear (presentation only;\n"
+        "                split_step= in the config; sprites by default in the native builds: --no-split-step or\n"
+        "                --split-step=0 turns it off)\n"
         "  --modern-ui[=0|1], --no-modern-ui  Modern UI: nothing in play needs a keyboard; the touch strip is the\n"
         "                speed's - / + (digits and Y / N only while the game asks for them) and the SPD pill is ZOOM\n"
         "                (on by default on Android, off elsewhere; modern_ui= in the config)\n"
@@ -3431,7 +3596,7 @@ static const uint8_t *wide_compose(App *a, Game *g, const SmoothOfs *so, int zoo
  * nothing into the Game (msg_bg) either.  The buffers hold RGB of the last picture and of its scenery pass. */
 #define SPLIT_PX (VIDEO_MAX_W * VIDEO_MAX_H > RENDER_WIDE_MAX_W * RENDER_WIDE_MAX_H ? VIDEO_MAX_W * VIDEO_MAX_H \
                                                                                    : RENDER_WIDE_MAX_W * RENDER_WIDE_MAX_H)
-static struct { uint8_t *bg, *pbg, *pfull, *part; int w, h, ok; } sb;
+static struct { uint8_t *bg, *pbg, *pfull, *part; int w, h, ok, kind; } sb;   /* kind: what stored them (1 sprites: pbg too, 2 wipe) */
 static int split_alloc(void)
 {
     if (!sb.bg) {
@@ -3454,21 +3619,41 @@ static int split_wanted(const App *a, double span_ms)
     return a->split && a->ren && !a->headless && !a->trace_f && !a->turbo && !a->paused && !a->mv_open && !a->sm_live &&
            a->disp_ms > 0 && span_ms >= 2 * a->disp_ms + 1.0;
 }
-/* Present a picture: `full` is the whole picture (w x h RGB), sb.bg its scenery pass when `have_bg`. */
-static void split_out(App *a, const uint8_t *full, int w, int h, int have_bg)
+/* #161 the wipe split (split_step=2), the DOSBox builds' bottom-first tear: the first picture is the PREVIOUS one with
+ * the new step's picture in a band at the bottom of the playfield (x0..x1, y0..y1 in the picture's pixels); its height,
+ * 25..75 % of the playfield, comes from the step's number (smooth_wipe_rows), so a run is reproducible.  The HUD and the
+ * rows above the band are the previous picture's; the whole step follows a refresh later, as in the sprites split. */
+typedef struct SplitWipe { int x0, x1, y0, y1; uint32_t step; } SplitWipe;
+/* the playfield of a 320-wide frame (cavern or town) in a picture of w x h made by the video driver */
+static SplitWipe wipe_rect(int w, int h, uint32_t step)
+{
+    SplitWipe r = { PF_X * w / FB_W, (PF_X + PF_W) * w / FB_W, PF_Y * h / FB_H, (PF_Y + PF_H) * h / FB_H, step };
+    return r;
+}
+/* Present a picture: `full` is the whole picture (w x h RGB), sb.bg its scenery pass when `have_bg`; `wp` the wipe's band
+ * (split_step=2) or NULL. */
+static void split_out(App *a, const uint8_t *full, int w, int h, int have_bg, const SplitWipe *wp)
 {
     const size_t n = (size_t)w * h * 3;
-    int two = a->split_now && have_bg && sb.ok && sb.w == w && sb.h == h;
+    int two = a->split_now && (have_bg || wp) && sb.ok && sb.w == w && sb.h == h && (wp || sb.kind == 1);
     a->split_now = 0;
     a->force_draw = 1;
     a->zoomable = 1;                                    /* the stone frame is on screen: Z can crop it */
     if (two) {
+        if (wp) {
+            const int band = smooth_wipe_rows(wp->step, wp->y1 - wp->y0), cut = wp->y1 - band;
+            memcpy(sb.part, sb.pfull, n);
+            for (int y = cut; y < wp->y1 && y < h; y++)
+                memcpy(sb.part + ((size_t)y * w + wp->x0) * 3, full + ((size_t)y * w + wp->x0) * 3, (size_t)(wp->x1 - wp->x0) * 3);
+            if (a->smlog) fprintf(stderr, "SM W %.3f %u band=%d of %d rows\n", lat_now(), wp->step, band, wp->y1 - wp->y0);
+        } else
         for (size_t i = 0; i < n; i += 3) {
             const uint8_t *src = (sb.pfull[i] != sb.pbg[i] || sb.pfull[i + 1] != sb.pbg[i + 1] || sb.pfull[i + 2] != sb.pbg[i + 2])
                                ? sb.pfull + i : sb.bg + i;
             sb.part[i] = src[0]; sb.part[i + 1] = src[1]; sb.part[i + 2] = src[2];
         }
         tex_upload(a, sb.part, w, h);
+        pres_kind = '1';
         present_frame(a, w, h);
         tex_upload(a, full, w, h);                      /* the second picture waits in the texture for frame_wait_to */
         a->split_pend = 1;
@@ -3485,7 +3670,8 @@ static void split_out(App *a, const uint8_t *full, int w, int h, int have_bg)
         present_frame(a, w, h);
     }
     a->zoomable = 0;
-    if (have_bg) { memcpy(sb.pfull, full, n); memcpy(sb.pbg, sb.bg, n); sb.w = w; sb.h = h; sb.ok = 1; }
+    if (have_bg) { memcpy(sb.pfull, full, n); memcpy(sb.pbg, sb.bg, n); sb.w = w; sb.h = h; sb.ok = 1; sb.kind = 1; }
+    else if (wp) { memcpy(sb.pfull, full, n); sb.w = w; sb.h = h; sb.ok = 1; sb.kind = 2; }   /* the wipe needs only the last picture */
     else sb.ok = 0;
 }
 
@@ -3493,7 +3679,8 @@ static void cavern_draw(App *a, Game *g, const SmoothOfs *so)
 {
     a->sm_drawn_ts = vs_slot(a);
     /* split step: the scenery pass first (not for an in-between smooth picture: the split is off while a step slides) */
-    const int rec = a->split && a->disp_ms > 0 && !(so && so->active) && split_scene(g) && split_alloc();
+    const int rec = a->split == SPLIT_SPRITES && a->disp_ms > 0 && !(so && so->active) && split_scene(g) && split_alloc();
+    const int wipe = a->split == SPLIT_WIPE && a->disp_ms > 0 && !(so && so->active) && split_scene(g) && split_alloc();   /* #161 */
     if (wide_now(a, g)) {
         int w, h;
         if (rec) {
@@ -3503,7 +3690,9 @@ static void cavern_draw(App *a, Game *g, const SmoothOfs *so)
             memcpy(sb.bg, bg, (size_t)w * h * 3);
         }
         const uint8_t *rgb = wide_compose(a, g, so, a->zoom, &w, &h);
-        split_out(a, rgb, w, h, rec);
+        /* the wide view's playfield: between the stone sides, from the strip to the HUD band (taller at the zoom-outs) */
+        SplitWipe wr = { PF_X, w - PF_X, PF_Y, h - (FB_H - PF_Y - PF_H), g->frame_no };
+        split_out(a, rgb, w, h, rec, wipe ? &wr : NULL);
         a->wide_dirty = 0;
         return;
     }
@@ -3529,7 +3718,8 @@ static void cavern_draw(App *a, Game *g, const SmoothOfs *so)
     itemp_hud(a->fb, &a->sh.pics, &a->sh.tfont, g);
     if (!g->tear) tear_draw_slots(a->fb, g, &a->sh.tear_art);   /* GAME.BIN A18E -> A3A5 */
     const uint8_t *rgb = video_out(a, &vw, &vh);
-    split_out(a, rgb, vw, vh, rec);
+    SplitWipe wr = wipe_rect(vw, vh, g->frame_no);
+    split_out(a, rgb, vw, vh, rec, wipe ? &wr : NULL);
 }
 
 /* The town picture: the frame, HUD and every layer, uploaded and presented (like cavern_draw). */
@@ -3537,7 +3727,9 @@ static void town_draw(App *a, Town *t, const SmoothOfs *so)
 {
     a->sm_drawn_ts = vs_slot(a);
     /* split step (#143): the street's scenery pass first, as in cavern_draw */
-    const int rec = a->split && a->disp_ms > 0 && !(so && so->active) && !t->status && !t->shop && !t->dsv_pic && !t->dissolve && split_alloc();
+    const int plain = a->disp_ms > 0 && !(so && so->active) && !t->status && !t->shop && !t->dsv_pic && !t->dissolve;
+    const int rec = a->split == SPLIT_SPRITES && plain && split_alloc();
+    const int wipe = a->split == SPLIT_WIPE && plain && split_alloc();           /* #161 */
     int vw, vh;
     if (rec) {
         town_set_bg_only(1);
@@ -3560,7 +3752,8 @@ static void town_draw(App *a, Town *t, const SmoothOfs *so)
     itemp_hud(a->fb, &a->sh.pics, &a->sh.tfont, t->g);
     tear_draw_slots(a->fb, t->g, &a->sh.tear_art);
     const uint8_t *rgb = video_out(a, &vw, &vh);
-    split_out(a, rgb, vw, vh, rec);
+    SplitWipe wr = wipe_rect(vw, vh, t->frame_no);
+    split_out(a, rgb, vw, vh, rec, wipe ? &wr : NULL);
 }
 #endif
 
@@ -3646,7 +3839,7 @@ static void present(Game *g)
         smooth_at(&a->sm, 0, &so);
         slide = so.active;
         a->sm_step_no++;
-        a->sm_ts0 = vs_slot(a); a->sm_frames = 0;
+        a->sm_ts0 = vs_slot(a); a->sm_frames = 0; a->sm_f0 = a->fc_no;
         if (a->smlog)
             fprintf(stderr, "SM S %.3f %u have=%d dscr=%d drow=%d dhero=%d,%d ofs=%d,%d,%d,%d active=%d period=%.2f\n", smlog_ms(a), a->sm_step_no,
                     phave, phave ? smooth_wrap_delta(g->scroll_col, pscr, g->map ? g->map->width : 0) : 0,
@@ -3656,7 +3849,7 @@ static void present(Game *g)
         a->sm_live = slide;
         a->sm_ofs = so;
         a->sm_last_pc = SDL_GetPerformanceCounter();
-        if (a->sm_gap_ms <= 0) a->sm_gap_ms = 1000.0 / 60 - 1;
+        a->sm_gap_ms = (a->disp_ms > 0 ? a->disp_ms : 1000.0 / 60) - 1;   /* #161: the display's own period, not 60 Hz's */
     } else {
         if (a->smlog && a->smooth) fprintf(stderr, "SM R %.3f %u smooth-off-for-this-step status=%d tear=%d\n", smlog_ms(a), a->sm_step_no, g->status != NULL, g->tear != NULL);
         smooth_reset(&a->sm);
@@ -3675,7 +3868,11 @@ static void present(Game *g)
         a->split_now = split_first && split_wanted(a, frame_period_ms(a, a->frame_ms) / 2);
         split_first = 0;
         cavern_draw(a, g, slide ? &so : NULL);
+#ifndef __EMSCRIPTEN__
+        if (lock_active(a)) lock_arm(a, smooth_lock_frames(frame_period_ms(a, a->frame_ms), fclock_period()) / 2);   /* #161: half the locked step */
+#endif
         frame_wait_to(a, g, &full, &stop);
+        a->lk_armed = 0;
         g->mid_pic = 0;
         if (slide) so = a->sm_ofs;                       /* the slide goes on from where the first half left it */
     }
@@ -3799,12 +3996,12 @@ static void town_present(Town *t)
         smooth_eval(a->tsm.mode, &a->tsm.start, &a->tsm.end, 0, &so);
         slide = so.active;
         a->sm_step_no++;
-        a->sm_ts0 = vs_slot(a); a->sm_frames = 0;
+        a->sm_ts0 = vs_slot(a); a->sm_frames = 0; a->sm_f0 = a->fc_no;
         if (a->smlog) fprintf(stderr, "SM S %.3f %u town active=%d wx=%d period=%.2f\n", smlog_ms(a), a->sm_step_no, slide, so.wx, frame_period_ms(a, a->frame_ms));
         a->sm_live = slide;
         a->sm_ofs = so;
         a->sm_last_pc = SDL_GetPerformanceCounter();
-        if (a->sm_gap_ms <= 0) a->sm_gap_ms = 1000.0 / 60 - 1;
+        a->sm_gap_ms = (a->disp_ms > 0 ? a->disp_ms : 1000.0 / 60) - 1;   /* #161: the display's own period, not 60 Hz's */
     } else smooth_town_reset(&a->tsm);
     /* #133: inside a shop the picture is due at the real time of its tick (the frame wait that used to follow it
      * would add a second 84 ms, and one that depends on the speed); shop_pace waits for it first */
@@ -3913,6 +4110,7 @@ static void config_capture(Config *c, const App *a, const char *dir, int backend
     c->smooth = a->smooth;
     c->wide = a->wide;
     c->split_step = a->split;
+    c->smooth_lock = a->smooth_lock;    /* #161 */
     c->fix_feather = a->fix_feather;
     c->fast_talk = a->fast_talk;
     c->modern_ui = a->modern_ui;        /* #152 */
@@ -4030,7 +4228,7 @@ int main(int argc, char **argv)
     /* #42: which settings the command line named, so the config can fill in
      * only the rest (a flag always wins). */
     int have_scale = 0, have_fullscreen = 0, have_zoom = 0, have_smooth = 0, have_wide = 0, have_video = 0, have_filter = 0,
-        have_aspect = 0, have_music = 0, have_speaker = 0, have_split = 0, have_fix_feather = 0, have_fast_talk = 0,
+        have_aspect = 0, have_music = 0, have_speaker = 0, have_split = 0, have_lock = 0, have_fix_feather = 0, have_fast_talk = 0,
         have_speed = 0, have_modern = 0, have_mctl = 0;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--dir") && i + 1 < argc) dir = argv[++i];
@@ -4060,7 +4258,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--smooth")) { a.smooth = SMOOTH_CAMERA; have_smooth = 1; } /* smooth scrolling (T cycles the modes, #127, #138) */
         else if (!strncmp(argv[i], "--smooth=", 9)) {
             char *e; long v = strtol(argv[i] + 9, &e, 10);
-            if (e == argv[i] + 9 || *e || v < 0 || v >= SMOOTH_MODES) { fprintf(stderr, "--smooth=N: expected 0 (off), 1 (camera), 2 (full) or 3 (soft)\n"); return 2; }
+            if (e == argv[i] + 9 || *e || v < 0 || v >= SMOOTH_MODES) { fprintf(stderr, "--smooth=N: expected 0 (off), 1 (camera), 2 (full), 3 (soft) or 4 (hybrid)\n"); return 2; }
             a.smooth = (int)v; have_smooth = 1;
         }
         else if (!strcmp(argv[i], "--smooth-log")) { a.smlog = 1;
@@ -4078,7 +4276,11 @@ int main(int argc, char **argv)
         else if (!strncmp(argv[i], "--modern-controls=", 18) && (argv[i][18] == '0' || argv[i][18] == '1') && !argv[i][19]) { a.modern_ctl = argv[i][18] - '0'; have_mctl = 1; }
         else if (!strncmp(argv[i], "--modern-ui=", 12) && (argv[i][12] == '0' || argv[i][12] == '1') && !argv[i][13]) { a.modern_ui = argv[i][12] - '0'; have_modern = 1; }
         else if (!strcmp(argv[i], "--no-split-step")) { a.split = 0; have_split = 1; }   /* #145: it is on by default */
-        else if (!strncmp(argv[i], "--split-step=", 13) && (argv[i][13] == '0' || argv[i][13] == '1') && !argv[i][14]) { a.split = argv[i][13] - '0'; have_split = 1; }
+        else if (!strncmp(argv[i], "--split-step=", 13) && argv[i][13] >= '0' && argv[i][13] <= '2' && !argv[i][14]) { a.split = argv[i][13] - '0'; have_split = 1; }
+        else if (!strcmp(argv[i], "--split-step=sprites")) { a.split = SPLIT_SPRITES; have_split = 1; }
+        else if (!strcmp(argv[i], "--split-step=wipe")) { a.split = SPLIT_WIPE; have_split = 1; }   /* #161 */
+        else if (!strcmp(argv[i], "--smooth-lock")) { a.smooth_lock = 1; have_lock = 1; }           /* #161 */
+        else if (!strcmp(argv[i], "--no-smooth-lock")) { a.smooth_lock = 0; have_lock = 1; }
         else if (!strcmp(argv[i], "--wide")) { a.wide = 1; have_wide = 1; }       /* the 16:10 cavern view (W toggles, #126) */
         /* the drivers all drew for a 4:3 monitor, so their pixels are not
          * square; --aspect 1:1 turns the correction off for pixel-peeping
@@ -4204,6 +4406,7 @@ int main(int argc, char **argv)
         if (!have_zoom && cfg.zoom >= 0) a.zoom = cfg.zoom;
         if (!have_smooth && cfg.smooth >= 0) a.smooth = cfg.smooth < SMOOTH_MODES ? cfg.smooth : SMOOTH_CAMERA;
         if (!have_wide && cfg.wide >= 0) a.wide = cfg.wide;
+        if (!have_lock && cfg.smooth_lock >= 0) a.smooth_lock = cfg.smooth_lock;   /* #161 */
         if (!have_fix_feather && cfg.fix_feather >= 0) a.fix_feather = cfg.fix_feather;
         if (!have_fast_talk && cfg.fast_talk >= 0) a.fast_talk = cfg.fast_talk;
 #ifndef __EMSCRIPTEN__
@@ -4531,6 +4734,7 @@ int main(int argc, char **argv)
          * itself so the integer and sharp-bilinear filters can differ (#53) */
         a.tex = SDL_CreateTexture(a.ren, SDL_PIXELFORMAT_RGB24, SDL_TEXTUREACCESS_STREAMING, vw, vh);
         a.tex_w = vw; a.tex_h = vh;
+        fclock_follow(&a);                          /* #161: the display frame clock, if smooth or the step lock is on */
 #ifdef ZEL_MENU
         menu_setup(&a);
 #endif

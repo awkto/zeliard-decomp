@@ -19,9 +19,9 @@ CORE = sar.o gfx.o map.o physics.o render.o png.o enemy.o ai.o combat.o shots.o 
        gd.o cutscene.o tear.o \
        video.o video_mcga.o video_cga.o video_ega.o video_hgc.o video_tandy.o video_gd.o
 # SDL-only objects: the display filters (#53) and the key/controller remapping
-# (#42 step 2).  The engine test binaries must stay SDL-free, so these are not
+# (#42 step 2), the display frame clock (#161).  The engine test binaries must stay SDL-free, so these are not
 # in CORE.
-SDL_ONLY = present.o touch.o menu_sdl.o platform.o
+SDL_ONLY = present.o touch.o menu_sdl.o platform.o fclock.o
 ifneq ($(strip $(SDL_LIBS)),)
   CFLAGS += -DHAVE_SDL $(SDL_CFLAGS)
   LIBS   += $(SDL_LIBS)

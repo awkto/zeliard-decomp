@@ -20,7 +20,7 @@ set(SRCS main trace
     text player shop status shell savestate nav playthrough opl2 sn76496 sndjr msd audio
     config autoatk statekeys restore speed mapview smooth menu menufont legend prompt gd cutscene tear
     video video_mcga video_cga video_ega video_hgc video_tandy video_gd
-    present touch menu_sdl platform input sync synclife syncdlg net_stub)
+    present touch menu_sdl platform fclock input sync synclife syncdlg net_stub)
 set(SRC_FILES "")
 foreach(s ${SRCS})
     list(APPEND SRC_FILES "${PORT}/${s}.c")
@@ -36,4 +36,4 @@ target_compile_definitions(main PRIVATE HAVE_SDL)
 target_compile_options(main PRIVATE -O2 -Wall -Wno-unused-parameter -Wno-unused-function)
 target_include_directories(main PRIVATE ${PORT} ${PORT}/third_party/miniz)
 set_target_properties(main PROPERTIES C_STANDARD 11 C_EXTENSIONS ON)
-target_link_libraries(main PRIVATE SDL2 log m)
+target_link_libraries(main PRIVATE SDL2 log m ${CMAKE_DL_LIBS})   # dl: fclock.c looks up AChoreographer at run time (#161)

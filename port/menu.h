@@ -51,7 +51,7 @@ enum {                                  /* what a row is bound to (the host's sw
     MI_TOUCH_HEIGHT,                    /* #157: the stick and buttons' height, Lowest .. Highest */
     MI_TOUCH_PILLS,                     /* #160: the pill row at the top of the controls or the bottom */
     MI_TOUCH_HAPTICS, MI_ORIENTATION,   /* mobile (#139 step 2): vibrate on press; portrait / landscape */
-    MI_SPLIT,                           /* #143: split step (a step in two pictures, scenery first) */
+    MI_SPLIT,                           /* #143: split step (a step in two pictures): off / sprites (#143) / wipe (#161) */
     MI_FIX_FEATHER,                     /* #150: the Kioku Feather goes to the last sage */
     MI_FAST_TALK,                       /* #148: fast shops and talk (text typed 3x as fast #155, waits faster) */
     MI_MODERN_UI,                       /* #152: Modern UI (no keyboard needed in play; the speed's - / +, #145) */
@@ -62,6 +62,7 @@ enum {                                  /* what a row is bound to (the host's sw
     MI_TEXT,                            /* MK_INFO: a fixed line of text */
     MI_LEG_HIDE,                        /* #149: the legend hides what has not been reached (on by default) */
     MI_LEG_ITEMS, MI_LEG_ARMS, MI_LEG_SPELLS, MI_LEG_TOWNS, MI_LEG_BOSSES, MI_LEG_ENEMIES,   /* MK_INFOLIST: legend.h LG_* in order */
+    MI_SMOOTH_LOCK,                     /* #161: "Lock step to display" (each step a whole number of refreshes) */
     MI_COUNT
 };
 

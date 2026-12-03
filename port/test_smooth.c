@@ -225,10 +225,11 @@ static void t_modes(void)
 {
     printf("modes           ");
     ck(smooth_mode_next(SMOOTH_OFF) == SMOOTH_CAMERA && smooth_mode_next(SMOOTH_CAMERA) == SMOOTH_FULL &&
-       smooth_mode_next(SMOOTH_FULL) == SMOOTH_SOFT && smooth_mode_next(SMOOTH_SOFT) == SMOOTH_OFF && smooth_mode_next(9) == SMOOTH_OFF,
-       "T cycles off -> camera -> full -> soft -> off");
+       smooth_mode_next(SMOOTH_FULL) == SMOOTH_SOFT && smooth_mode_next(SMOOTH_SOFT) == SMOOTH_HYBRID &&
+       smooth_mode_next(SMOOTH_HYBRID) == SMOOTH_OFF && smooth_mode_next(9) == SMOOTH_OFF,
+       "T cycles off -> camera -> full -> soft -> hybrid -> off");
     ck(!strcmp(smooth_mode_name(0), "OFF") && !strcmp(smooth_mode_name(1), "CAMERA") && !strcmp(smooth_mode_name(2), "FULL") &&
-       !strcmp(smooth_mode_name(3), "SOFT") && !strcmp(smooth_mode_name(7), "OFF"), "the OSD names");
+       !strcmp(smooth_mode_name(3), "SOFT") && !strcmp(smooth_mode_name(4), "HYBRID") && !strcmp(smooth_mode_name(7), "OFF"), "the OSD names");
 
     /* SOFT's curve: 0 at the step, 1 from SMOOTH_SOFT_SPAN on, rising all the way */
     ck(smooth_soft_curve(0) == 0 && smooth_soft_curve(-1) == 0, "soft: starts at 0");
@@ -1097,6 +1098,111 @@ static void t_widering(void)
     free(g);
 }
 
+/* #161 HYBRID: the world, hero, fixtures and backdrop strips slide linearly; enemies, shots, spells and NPCs ease their own move */
+static void t_hybrid(void)
+{
+    printf("hybrid          ");
+    SmoothOfs st, en, o, c; memset(&st, 0, sizeof st); memset(&en, 0, sizeof en);
+    st.wx = 8; st.hx = 0; st.kx[2] = 8; st.fx[0] = 4; st.fx[1] = 8; st.fx[2] = 16; st.active = 1;
+    st.ox[0] = 8;                   /* a still enemy: on screen it moved with the world */
+    st.ox[1] = 16;                  /* one that stepped a cell away from the scroll's way: 8 world + 8 of its own */
+    st.ox[2] = 0;                   /* one that stepped a cell with the camera: 8 world - 8 of its own */
+    st.sx[0] = 16; st.mx[1] = 8; st.nx[3] = 16;
+    st.hy = 8;                      /* the hero falls a cell (the camera does not follow at once) */
+    int lin = 1, wpx = 1, prevw = 9;
+    for (int f = 0; f <= 8; f++) {  /* speed 6 on 120 Hz, locked: 8 refreshes */
+        double t = f / 8.0;
+        smooth_eval(SMOOTH_HYBRID, &st, &en, t, &o);
+        smooth_eval(SMOOTH_CAMERA, &st, &en, t, &c);
+        if (o.wx != c.wx || o.hx != c.hx || o.hy != c.hy || o.kx[2] != c.kx[2] || o.fx[0] != c.fx[0] || o.fx[1] != c.fx[1] || o.fx[2] != c.fx[2]) lin = 0;
+        if (o.ox[0] != o.wx) lin = 0;                       /* the still one stays on its world cell */
+        if (f && prevw - o.wx != 1) wpx = 0;
+        prevw = o.wx;
+    }
+    ck(lin, "hybrid: world, hero, fixtures and the backdrop strips are camera's linear slide; a still enemy rides it exactly");
+    ck(wpx, "hybrid: over 8 refreshes the world moves exactly 1 px every refresh (8, 7, ... 0)");
+    smooth_eval(SMOOTH_HYBRID, &st, &en, 0, &o);
+    ck(o.active && o.wx == 8 && o.ox[1] == 16 && o.ox[2] == 0 && o.sx[0] == 16 && o.nx[3] == 16, "hybrid at t = 0: everything where the previous step had it");
+    smooth_eval(SMOOTH_HYBRID, &st, &en, 0.25, &o);
+    ck(o.wx == 6 && o.ox[1] == 6 + 3 && o.ox[2] == 6 - 3, "hybrid at a quarter: the world 6 px to go, the enemies' own cell 3 px to go on the ease (%d %d)", o.ox[1], o.ox[2]);
+    ck(o.sx[0] == 9 && o.mx[1] == 6 && o.nx[3] == 9, "hybrid: shots, spells and town NPCs ease their own move the same way");
+    smooth_eval(SMOOTH_HYBRID, &st, &en, SMOOTH_SOFT_SPAN, &o);
+    ck(o.ox[1] - o.wx == 0 && o.ox[2] - o.wx == 0 && o.wx == 3 && o.active, "hybrid at the ease's span: the enemies have landed on their cells, the world still slides");
+    smooth_eval(SMOOTH_HYBRID, &st, &en, 1, &o);
+    ck(!o.active && !o.wx && !o.ox[1] && !o.nx[3], "hybrid at t = 1: settled, the plain picture");
+    st.active = 0; smooth_eval(SMOOTH_HYBRID, &st, &en, 0.5, &o);
+    ck(!o.active, "hybrid: a step with nothing to slide is not active");
+
+    /* stepping: hybrid matches objects as soft does (the AIs' state bits) and remembers its mode */
+    static Map m; static Tileset t; Game *g = new_game(&m, &t);
+    Smooth sm; smooth_reset(&sm);
+    g->scroll_col = 50; g->scroll_row = 0; g->hero_scr_col = 12; g->hero_scr_row = 6;
+    memset(g->ring, 0, sizeof g->ring); put_obj(g, 0, 20, 5, 0x02); smooth_step_mode(&sm, g, SMOOTH_HYBRID);
+    g->scroll_col = 51;
+    memset(g->ring, 0, sizeof g->ring); put_obj(g, 0, 18, 5, 0x62); smooth_step_mode(&sm, g, SMOOTH_HYBRID);
+    ck(sm.mode == SMOOTH_HYBRID && sm.start.wx == 8 && sm.start.ox[0] == 16, "hybrid step: the camera's cell and the enemy's own (state bits changed) are kept");
+    SmoothOfs v;
+    smooth_at(&sm, 0.25, &v);
+    ck(v.wx == 6 && v.ox[0] == 9, "smooth_at runs the hybrid curves (%d %d)", v.wx, v.ox[0]);
+    free(g);
+
+    /* towns: the strips and the hero linear, an NPC's own walk eased */
+    town_setup();
+    SmoothTown ts; smooth_town_reset(&ts);
+    smooth_town_step_mode(&ts, &TW, SMOOTH_HYBRID);
+    TW.scroll_col = 11; TW.back_steps = 4;
+    smooth_town_step_mode(&ts, &TW, SMOOTH_HYBRID);
+    ck(ts.mode == SMOOTH_HYBRID && ts.start.wx == 8 && ts.start.nx[0] == 8, "hybrid town step: as camera's");
+    smooth_eval(ts.mode, &ts.start, &ts.end, 0.5, &v);
+    ck(v.wx == 4 && v.fx[2] == 8 && v.nx[0] == 4, "hybrid town: tiles and the far strip linear, a still NPC rides the tiles");
+}
+
+/* #161 display-locked pacing: the lock's refresh counts, the frame grid, the 32-bit frame time, the wipe's band */
+static void t_lock(void)
+{
+    printf("lock / wipe     ");
+    const double R120 = 1000.0 / 120, R60 = 1000.0 / 60;
+    ck(smooth_lock_frames(67.6, R120) == 8 && smooth_lock_frames(84.5, R120) == 10 && smooth_lock_frames(50.7, R120) == 6,
+       "120 Hz: speed 6 is 8 refreshes, speed 5 10, speed 7 6");
+    ck(smooth_lock_frames(67.6, R60) == 4 && smooth_lock_frames(84.5, R60) == 5, "60 Hz: 4 and 5");
+    ck(smooth_lock_frames(1, R120) == 1 && smooth_lock_frames(67.6, 0) == 1 && smooth_lock_frames(0, R120) == 1, "never under one refresh; a bad period is 1");
+    double r = smooth_lock_rate(67.6, R120);
+    ck(fabs(r - 15.0) < 1e-9 && fabs((r / (1000.0 / 67.6) - 1) * 100 - 1.4) < 0.05, "speed 6 locked on 120 Hz: 15.0 steps/s, 1.4 %% fast (%.3f)", r);
+    ck(smooth_lock_rate(67.6, 0) == 0, "no rate for a bad period");
+    /* locked, a 1-cell scroll over 8 refreshes moves 1 px a refresh: no 0 px and no 2 px refresh */
+    int n = smooth_lock_frames(67.6, R120), even = 1, prev = 8;
+    for (int f = 1; f <= n; f++) { int px = smooth_remaining(8, smooth_progress(f, n)); if (prev - px != 1) even = 0; prev = px; }
+    ck(even && prev == 0, "the acceptance test's arithmetic: every refresh of a locked step moves one source pixel");
+    /* the 32-bit frame time of AChoreographer_postFrameCallback on a 32-bit ABI */
+    int64_t now = 123456789012345LL;
+    ck(smooth_ts_unwrap32(now, (uint32_t)now) == now, "unwrap: a frame time of now is now");
+    ck(smooth_ts_unwrap32(now, (uint32_t)(now - 8333333)) == now - 8333333, "unwrap: a frame 8.3 ms ago");
+    int64_t edge = ((int64_t)5 << 32) + 1000;              /* now just past a 2^32 ns boundary, the frame just before it */
+    ck(smooth_ts_unwrap32(edge, (uint32_t)(edge - 5000)) == edge - 5000, "unwrap: across the 32-bit wrap");
+    /* the frame grid (the timer source) */
+    SmoothGrid gr = { 100.0, R120, 10 };
+    ck(smooth_grid_frame_at(&gr, 100.0) == 10 && smooth_grid_frame_at(&gr, 100.0 + R120 - 0.01) == 10 && smooth_grid_frame_at(&gr, 100.0 + R120 + 0.01) == 11,
+       "grid: the frame begun at a time");
+    ck(smooth_grid_frame_at(&gr, 50.0) == 10 && smooth_grid_frame_at(&gr, 100.0 + 120 * R120 + 0.01) == 130, "grid: never before its base; a second is 120 frames");
+    ck(fabs(smooth_grid_time_of(&gr, 18) - (100.0 + 8 * R120)) < 1e-9 && fabs(smooth_grid_time_of(&gr, 9) - (100.0 - R120)) < 1e-9, "grid: a frame's time, either way");
+    /* the wipe's band: 25..75 % of the playfield, fixed by the step's number, and it moves around */
+    int lo = 999, hi = -1, same = 1, distinct = 0, seen[145] = {0};
+    for (uint32_t st = 0; st < 400; st++) {
+        int b = smooth_wipe_rows(st, 144);
+        if (b < lo) lo = b;
+        if (b > hi) hi = b;
+        if (b != smooth_wipe_rows(st, 144)) same = 0;
+        if (b >= 0 && b <= 144 && !seen[b]++) distinct++;
+    }
+    ck(lo >= 36 && hi <= 108, "wipe: the band is 25..75 %% of 144 rows (%d..%d)", lo, hi);
+    ck(same && distinct > 40 && hi - lo > 60, "wipe: the same for the same step, and it varies from step to step (%d heights)", distinct);
+    int runs = 0;
+    for (uint32_t st = 1; st < 200; st++) if (smooth_wipe_rows(st, 144) == smooth_wipe_rows(st - 1, 144)) runs++;
+    ck(runs < 10, "wipe: consecutive steps rarely share a height (%d of 199)", runs);
+    ck(smooth_wipe_rows(7, 0) == 0 && smooth_wipe_rows(7, 1) == 1 && smooth_wipe_rows(7, 4) >= 1 && smooth_wipe_rows(7, 4) <= 3, "wipe: tiny and empty playfields");
+    ck(smooth_wipe_rows(3, 344) >= 86 && smooth_wipe_rows(3, 344) <= 258, "wipe: a taller playfield (the zoom-outs) scales");
+}
+
 int main(void)
 {
     t_math();    printf("ok\n");
@@ -1111,6 +1217,8 @@ int main(void)
     t_fixtures(); printf("ok\n");
     t_town_steps();  printf("ok\n");
     t_town_render(); printf("ok\n");
+    t_hybrid();  printf("ok\n");
+    t_lock();    printf("ok\n");
     printf("%d checks, %d failures\n", checks, failures);
     return failures != 0;
 }

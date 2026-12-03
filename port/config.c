@@ -21,6 +21,7 @@ void config_init(Config *c)
     memset(c, 0, sizeof *c);
     c->scale = c->fullscreen = c->zoom = c->smooth = c->wide = c->music = c->sfx = -1;
     c->split_step = -1;
+    c->smooth_lock = -1;
     c->fix_feather = -1;
     c->fast_talk = -1;
     c->legend_hide = -1;
@@ -85,9 +86,10 @@ int config_set(Config *c, const char *key, const char *val)
     if (!strcmp(key, "scale"))          { int v; if (!parse_int(val, &v)) return 0; c->scale = v; return 1; }
     if (!strcmp(key, "fullscreen"))     { int v; if (!parse_bool(val, &v)) return 0; c->fullscreen = v; return 1; }
     if (!strcmp(key, "zoom"))           { int v; if (!parse_int(val, &v)) { if (!parse_bool(val, &v)) return 0; } else if (v < 0 || v > 3) return 0; c->zoom = v; return 1; }   /* a level 0..3 (render.h ZOOM_*), or on / off */
-    if (!strcmp(key, "smooth"))         { int v; if (!parse_int(val, &v)) { if (!parse_bool(val, &v)) return 0; } else if (v < 0 || v > 3) return 0; c->smooth = v; return 1; }   /* a mode 0..3 (smooth.h SMOOTH_*: off, camera, full, soft), or on (= camera) / off */
+    if (!strcmp(key, "smooth"))         { int v; if (!parse_int(val, &v)) { if (!parse_bool(val, &v)) return 0; } else if (v < 0 || v > 4) return 0; c->smooth = v; return 1; }   /* a mode 0..4 (smooth.h SMOOTH_*: off, camera, full, soft, hybrid), or on (= camera) / off */
+    if (!strcmp(key, "smooth_lock"))    { int v; if (!parse_bool(val, &v)) return 0; c->smooth_lock = v; return 1; }   /* #161 */
     if (!strcmp(key, "wide"))           { int v; if (!parse_bool(val, &v)) return 0; c->wide = v; return 1; }
-    if (!strcmp(key, "split_step"))     { int v; if (!parse_bool(val, &v)) return 0; c->split_step = v; return 1; }
+    if (!strcmp(key, "split_step"))     { int v; if (!parse_int(val, &v)) { if (!strcmp(val, "sprites")) v = 1; else if (!strcmp(val, "wipe")) v = 2; else if (!parse_bool(val, &v)) return 0; } else if (v < 0 || v > 2) return 0; c->split_step = v; return 1; }   /* 0 off, 1 sprites, 2 wipe (#161), or on (= sprites) / off */
     if (!strcmp(key, "fix_feather"))    { int v; if (!parse_bool(val, &v)) return 0; c->fix_feather = v; return 1; }
     if (!strcmp(key, "fast_talk"))      { int v; if (!parse_bool(val, &v)) return 0; c->fast_talk = v; return 1; }
     if (!strcmp(key, "legend_hide"))    { int v; if (!parse_bool(val, &v)) return 0; c->legend_hide = v; return 1; }   /* #149 */
@@ -166,6 +168,7 @@ void config_render(const Config *c, char *out, size_t n)
     if (c->smooth >= 0) EMIT("smooth=%d\n", c->smooth);
     if (c->wide >= 0) EMIT("wide=%d\n", c->wide);
     if (c->split_step >= 0) EMIT("split_step=%d\n", c->split_step);
+    if (c->smooth_lock >= 0) EMIT("smooth_lock=%d\n", c->smooth_lock);
     if (c->fix_feather >= 0) EMIT("fix_feather=%d\n", c->fix_feather);
     if (c->fast_talk >= 0) EMIT("fast_talk=%d\n", c->fast_talk);
     if (c->modern_ui >= 0) EMIT("modern_ui=%d\n", c->modern_ui);

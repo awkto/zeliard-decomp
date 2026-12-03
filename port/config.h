@@ -38,11 +38,12 @@ typedef struct Config {
     char video[CONFIG_STR_MAX];         /* --video spelling; "" = unset */
     char filter[CONFIG_STR_MAX];        /* --filter spelling; "" = unset */
     int  zoom;                          /* Z state: 0 off / normal, 1 cropped, 2 zoom-out 1, 3 zoom-out 2 (the last two in the wide view, #126); -1 = unset */
-    int  smooth;                        /* T state (smooth scrolling, #127, #138): the mode 0..3 (off, camera, full, soft); -1 = unset */
+    int  smooth;                        /* T state (smooth scrolling, #127, #138, #161): the mode 0..4 (off, camera, full, soft, hybrid); -1 = unset */
+    int  smooth_lock;                   /* #161 "Lock step to display" (each step a whole number of refreshes): 0/1; -1 = unset (off) */
     int  wide;                          /* W state (the 16:10 cavern view, #126): 0/1; -1 = unset */
     int  fast_talk;                     /* #148 fast shops and talk (text typed 3x as fast #155, waits faster; pacing only): 0/1; -1 = unset (off) */
     int  fix_feather;                   /* #150 fix: the Kioku Feather goes to the last sage, not Muralla: 0/1; -1 = unset (off) */
-    int  split_step;                    /* split step (#143: a step in two pictures, scenery first): 0/1; -1 = unset (on in the native builds, #145) */
+    int  split_step;                    /* split step (#143: a step in two pictures): 0 off, 1 sprites (#143, the old on), 2 wipe (#161); -1 = unset (sprites in the native builds, #145) */
     int  modern_ui;                     /* Modern UI (#152): 0/1; -1 = unset (on on Android, off elsewhere) */
     int  modern_controls;               /* Modern controls (#154: JUMP its own button, Xbox-style face buttons): 0/1; -1 = unset (on on Android, off elsewhere) */
     int  legend_hide;                   /* #149 the legend hides what has not been reached: 0/1; -1 = unset (on) */

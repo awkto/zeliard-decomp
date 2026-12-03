@@ -124,7 +124,8 @@
           <option value="1">Camera (each move slides over its own step)</option>
           <option value="2">Full (enemies and shots also glide at their own pace)</option>
           <option value="3">Soft (everything eases onto its cell early in each step)</option>
-        </select><span class="hint">Presentation only: the game still steps as the original. In game: <kbd>T</kbd> cycles off, camera, full, soft.</span></div>
+          <option value="4">Hybrid (the camera slides evenly, enemies and NPCs ease their own moves)</option>
+        </select><span class="hint">Presentation only: the game still steps as the original. In game: <kbd>T</kbd> cycles off, camera, full, soft, hybrid.</span></div>
       <div class="row"><label for="s-fullscreen">Start fullscreen</label>
         <input type="checkbox" id="s-fullscreen"><span class="hint">In game: <kbd>F</kbd> or <kbd>F11</kbd>.</span></div>
     </fieldset>
@@ -361,7 +362,7 @@ $('zip').onchange = async ev => {
 // game speed (--speed; the port deliberately forgets F9 changes) and touch mode.
 const INI_PATH = '/libsdl/awkto/zeliard/zeliard.ini';
 const DEFAULTS = { filter: 'sharp-bilinear', video: 'mcga', aspect: '4:3', zoom: '0', smooth: '0', wide: 0, fullscreen: 0, music: 1, sfx: 1 };
-const BOOLS = ['wide', 'fullscreen', 'music', 'sfx'], SELECTS = ['filter', 'video', 'aspect', 'zoom', 'smooth'];   // zoom is a level 0..3 (0 off, 1 cropped, 2 and 3 the wide view's zoom-out levels); smooth a mode 0..3 (off, camera, full, soft, #138); the port also reads on / off for both
+const BOOLS = ['wide', 'fullscreen', 'music', 'sfx'], SELECTS = ['filter', 'video', 'aspect', 'zoom', 'smooth'];   // zoom is a level 0..3 (0 off, 1 cropped, 2 and 3 the wide view's zoom-out levels); smooth a mode 0..4 (off, camera, full, soft, hybrid, #138, #161); the port also reads on / off for both
 const ALIAS = { zoom: { on: '1', true: '1', yes: '1', off: '0', false: '0', no: '0' },
                 smooth: { on: '1', true: '1', yes: '1', off: '0', false: '0', no: '0' },
                 filter: { sharp: 'sharp-bilinear', linear: 'smooth', soft: 'smooth', curved: 'crt-curved' },

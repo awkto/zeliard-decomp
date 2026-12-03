@@ -65,15 +65,16 @@ static void t_parse(void)
     { Config z; config_init(&z); config_parse(&z, "zoom=4\n"); ck(z.zoom == -1, "zoom=4 is not a level"); }
     { Config z; config_init(&z); config_parse(&z, "zoom=off\n"); ck(z.zoom == 0, "zoom=off is 0"); }
     { Config z; config_init(&z); config_parse(&z, "zoom=3\n"); char out[256]; config_render(&z, out, sizeof out); ck(strstr(out, "zoom=3\n") != NULL, "the level is written back as zoom=3"); }
-    /* smooth is a mode (#138): 0 off, 1 camera, 2 full, 3 soft; the old 0 / 1 and on / off keep their meaning */
-    for (int l = 0; l <= 3; l++) {
+    /* smooth is a mode (#138, #161): 0 off, 1 camera, 2 full, 3 soft, 4 hybrid; the old 0 / 1 and on / off keep their meaning */
+    for (int l = 0; l <= 4; l++) {
         char line[16]; snprintf(line, sizeof line, "smooth=%d\n", l);
         Config z; config_init(&z); config_parse(&z, line);
         ck(z.smooth == l, "smooth=%d is mode %d", l, l);
     }
     { Config z; config_init(&z); config_parse(&z, "smooth=on\n"); ck(z.smooth == 1, "smooth=on is camera (1)"); }
     { Config z; config_init(&z); config_parse(&z, "smooth=off\n"); ck(z.smooth == 0, "smooth=off is 0"); }
-    { Config z; config_init(&z); config_parse(&z, "smooth=4\n"); ck(z.smooth == -1, "smooth=4 is not a mode"); }
+    { Config z; config_init(&z); config_parse(&z, "smooth=5\n"); ck(z.smooth == -1, "smooth=5 is not a mode"); }
+    { Config z; config_init(&z); config_parse(&z, "smooth=4\n"); char out[256]; config_render(&z, out, sizeof out); ck(strstr(out, "smooth=4\n") != NULL, "hybrid is written back as smooth=4"); }
     { Config z; config_init(&z); config_parse(&z, "smooth=2\n"); char out[256]; config_render(&z, out, sizeof out); ck(strstr(out, "smooth=2\n") != NULL, "the mode is written back as smooth=2"); }
 }
 
@@ -339,13 +340,14 @@ static void t_ctl_jump(void)
 
 /* ------------------------------------------------------- the in-game menu (#139) */
 /* A fake front end: a few settings as plain ints, an action log. */
-static struct { int filter, zoom, wide, split, feather, fast, modern, mctl, strip, restored, music, speed, tsize, theight, haptics, quit, saved, load_slot, map_ok, acts, qsaved, tpills; char last[32]; } fh;
+static struct { int filter, zoom, wide, split, feather, fast, modern, mctl, strip, restored, music, speed, tsize, theight, haptics, quit, saved, load_slot, map_ok, acts, qsaved, tpills, smooth, lock; char last[32]; } fh;
 static int fh_get(void *c, int id, int arg)
 {
     (void)c; (void)arg;
     switch (id) {
     case MI_FILTER: return fh.filter; case MI_ZOOM: return fh.zoom; case MI_WIDE: return fh.wide; case MI_SPLIT: return fh.split; case MI_FIX_FEATHER: return fh.feather; case MI_FAST_TALK: return fh.fast;
     case MI_MODERN_UI: return fh.modern; case MI_MODERN_CTL: return fh.mctl; case MI_SPEED_STRIP: return fh.strip;
+    case MI_SMOOTH: return fh.smooth; case MI_SMOOTH_LOCK: return fh.lock;
     case MI_MUSIC: return fh.music; case MI_SPEED: return fh.speed; case MI_TOUCH_SIZE: return fh.tsize; case MI_TOUCH_HEIGHT: return fh.theight; case MI_TOUCH_PILLS: return fh.tpills; case MI_TOUCH_HAPTICS: return fh.haptics;
     default: return 0;
     }
@@ -356,6 +358,7 @@ static void fh_set(void *c, int id, int arg, int v)
     switch (id) {
     case MI_FILTER: fh.filter = v; break; case MI_ZOOM: fh.zoom = v; break; case MI_WIDE: fh.wide = v; break; case MI_SPLIT: fh.split = v; break; case MI_FIX_FEATHER: fh.feather = v; break; case MI_FAST_TALK: fh.fast = v; break;
     case MI_MODERN_UI: fh.modern = v; break; case MI_MODERN_CTL: fh.mctl = v; break; case MI_SPEED_STRIP: fh.strip = v; break;
+    case MI_SMOOTH: fh.smooth = v; break; case MI_SMOOTH_LOCK: fh.lock = v; break;
     case MI_MUSIC: fh.music = v; break; case MI_SPEED: fh.speed = v; break; case MI_TOUCH_SIZE: fh.tsize = v; break; case MI_TOUCH_HEIGHT: fh.theight = v; break; case MI_TOUCH_PILLS: fh.tpills = v; break; case MI_TOUCH_HAPTICS: fh.haptics = v; break;
     default: break;
     }
@@ -510,13 +513,29 @@ static void t_menu(void)
     ck(fh.wide == 1 && m.row[row_of(&m, "Widescreen")].v == 1, "Enter flips a toggle; the row's value follows");
     goto_row(&m, "Zoom"); fh.zoom = 3; menu_refresh(&m, &FH); menu_nav(&m, &FH, MN_RIGHT);
     ck(fh.zoom == 0, "...and 4 in it");
-    /* #143: the split step row, a toggle after Smooth scrolling, off by default */
-    int spl = row_of(&m, "Split step");
-    ck(spl == row_of(&m, "Smooth scrolling") + 1 && m.row[spl].v == 0, "Display has a Split step row after Smooth scrolling, off");
+    /* #143, #161: Smooth scrolling (five modes), Lock step to display (a toggle), Split step (off / sprites / wipe) */
+    int smr = row_of(&m, "Smooth scrolling"), lkr = row_of(&m, "Lock step to display"), spl = row_of(&m, "Split step");
+    ck(smr >= 0 && lkr == smr + 1 && spl == lkr + 1 && m.row[lkr].v == 0 && m.row[spl].v == 0,
+       "Display has Smooth scrolling, Lock step to display and Split step rows, in that order, off");
+    goto_row(&m, "Smooth scrolling"); fh.smooth = 3; menu_refresh(&m, &FH); menu_nav(&m, &FH, MN_RIGHT);
+    ck(fh.smooth == 4, "Smooth scrolling has a fifth mode after Soft (Hybrid, 4)");
+    menu_nav(&m, &FH, MN_RIGHT);
+    ck(fh.smooth == 0, "...and wraps from it to Off");
+    menu_nav(&m, &FH, MN_LEFT);
+    ck(fh.smooth == 4, "...and back");
+    goto_row(&m, "Lock step to display"); menu_nav(&m, &FH, MN_OK);
+    ck(fh.lock == 1 && m.row[lkr].v == 1, "Enter turns the step lock on through the host");
+    menu_nav(&m, &FH, MN_OK);
+    ck(fh.lock == 0, "...and off again");
     goto_row(&m, "Split step"); menu_nav(&m, &FH, MN_OK);
-    ck(fh.split == 1 && m.row[spl].v == 1, "Enter turns the split step on through the host");
+    ck(fh.split == 1 && m.row[spl].v == 1, "Enter steps the split step to Sprites through the host");
+    menu_nav(&m, &FH, MN_OK);
+    ck(fh.split == 2 && m.row[spl].v == 2, "...then to Wipe");
     menu_nav(&m, &FH, MN_OK);
     ck(fh.split == 0, "...and off again");
+    menu_nav(&m, &FH, MN_LEFT);
+    ck(fh.split == 2, "Left from Off is Wipe (three values)");
+    fh.split = 0; menu_refresh(&m, &FH);
     ck(menu_nav(&m, &FH, MN_BACK) == MR_PAGE && menu_page(&m) == MP_MAIN, "Back returns to the main page");
     ck(!strcmp(m.row[menu_cursor(&m)].label, "Display"), "...with the cursor where it was");
     /* Game: a slider clamps, steps and snaps */
@@ -698,13 +717,26 @@ static void t_menu(void)
        config_set(&c, "orientation", "sideways") == 0 && !strcmp(c.orientation, "landscape"), "orientation=portrait|landscape");
     config_render(&c, buf, sizeof buf);
     ck(strstr(buf, "touch.haptics=0\n") && strstr(buf, "orientation=landscape\n"), "both are written back");
-    /* #143: split_step, a boolean, unset (off) by default and not written until set */
+    /* #143, #161: split_step, 0 off / 1 sprites / 2 wipe (the old booleans keep their meaning), unset by default and not written until set */
     ck(c.split_step == -1 && strstr(buf, "split_step") == NULL, "split_step starts unset and is not written");
     ck(config_set(&c, "split_step", "1") == 1 && c.split_step == 1 && config_set(&c, "split_step", "maybe") == 0 && c.split_step == 1,
-       "split_step is a boolean");
+       "split_step=1 is sprites; junk is refused");
     config_render(&c, buf, sizeof buf);
     ck(strstr(buf, "split_step=1\n") != NULL, "split_step=1 is written back");
     { Config z; config_init(&z); config_parse(&z, "split_step=off\n"); ck(z.split_step == 0, "split_step=off is 0"); }
+    { Config z; config_init(&z); config_parse(&z, "split_step=on\n"); ck(z.split_step == 1, "split_step=on is sprites (1)"); }
+    { Config z; config_init(&z); config_parse(&z, "split_step=2\n"); char out[256]; config_render(&z, out, sizeof out);
+      ck(z.split_step == 2 && strstr(out, "split_step=2\n") != NULL, "split_step=2 is the wipe, written back as 2"); }
+    { Config z; config_init(&z); config_parse(&z, "split_step=wipe\n"); ck(z.split_step == 2, "split_step=wipe is 2"); }
+    { Config z; config_init(&z); config_parse(&z, "split_step=sprites\n"); ck(z.split_step == 1, "split_step=sprites is 1"); }
+    { Config z; config_init(&z); config_parse(&z, "split_step=3\n"); ck(z.split_step == -1, "split_step=3 is not a style"); }
+    /* #161: smooth_lock, a boolean, unset (off) by default and not written until set */
+    ck(c.smooth_lock == -1 && strstr(buf, "smooth_lock") == NULL, "smooth_lock starts unset and is not written");
+    ck(config_set(&c, "smooth_lock", "on") == 1 && c.smooth_lock == 1 && config_set(&c, "smooth_lock", "2") == 0 && c.smooth_lock == 1,
+       "smooth_lock is a boolean");
+    config_render(&c, buf, sizeof buf);
+    ck(strstr(buf, "smooth_lock=1\n") != NULL, "smooth_lock=1 is written back");
+    { Config z; config_init(&z); config_parse(&z, "smooth_lock=0\n"); ck(z.smooth_lock == 0, "smooth_lock=0 is off"); }
     /* #150: fix_feather, a boolean, unset (off) by default and not written until set */
     ck(c.fix_feather == -1 && strstr(buf, "fix_feather") == NULL, "fix_feather starts unset and is not written");
     ck(config_set(&c, "fix_feather", "on") == 1 && c.fix_feather == 1 && config_set(&c, "fix_feather", "2") == 0 && c.fix_feather == 1,

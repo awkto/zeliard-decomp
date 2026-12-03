@@ -58,8 +58,9 @@ static const MenuItem p_display[] = {
     { MK_CHOICE, MI_FILTER,     0, "Filter",           0, 0, 6, 1, 0, "F3", NULL },
     { MK_CHOICE, MI_ZOOM,       0, "Zoom",             0, 0, 3, 1, 0, "Z", NULL },
     { MK_TOGGLE, MI_WIDE,       0, "Widescreen",       0, 0, 1, 1, 0, "W", NULL },
-    { MK_CHOICE, MI_SMOOTH,     0, "Smooth scrolling", 0, 0, 3, 1, 0, "T", NULL },
-    { MK_TOGGLE, MI_SPLIT,      0, "Split step",       0, 0, 1, 1, 0, NULL, NULL },
+    { MK_CHOICE, MI_SMOOTH,     0, "Smooth scrolling", 0, 0, 4, 1, 0, "T", NULL },
+    { MK_TOGGLE, MI_SMOOTH_LOCK, 0, "Lock step to display", 0, 0, 1, 1, 0, NULL, NULL },   /* #161 */
+    { MK_CHOICE, MI_SPLIT,      0, "Split step",       0, 0, 2, 1, 0, NULL, NULL },         /* #161: off / sprites / wipe */
     { MK_CHOICE, MI_ASPECT,     0, "Aspect",           0, 0, 1, 1, 0, NULL, NULL },
     { MK_TOGGLE, MI_FULLSCREEN, 0, "Fullscreen",       0, 0, 1, 1, D, "F11", NULL },
     { MK_CHOICE, MI_ORIENTATION, 0, "Orientation",     0, 0, 1, 1, M, NULL, NULL },
