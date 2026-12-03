@@ -54,8 +54,8 @@ cd port
 make                 # port/zeliard (SDL2 if pkg-config/sdl2-config finds it, else headless) + 17 test binaries
 make test            # physics (221) + combat/AI (260) + town (176) + boss (642) + shop (205)
                      #   + status (93) + playthrough (207) + audio (426) + cutscene (52)
-                     #   + video (198) + config (216) + sync (144) + mapview (113) + smooth (226)
-                     #   + legend (149) + prompt (62) = 3390 assertions.  Needs no game files:
+                     #   + video (198) + config (292) + sync (144) + mapview (113) + smooth (226)
+                     #   + legend (149) + prompt (62) = 3466 assertions.  Needs no game files:
                      #   every binary skips its data half when zeliard/ is not there.
 make verify          # 235 headless renders diffed against the DOSBox captures in docs/screenshots/,
                      #   plus the gd decoders vs tools/grp2png.py over all 31 intro/ending resources
@@ -481,7 +481,7 @@ controls; the classic overlay keeps them when both are off):
 | ENTER in a dialog: OK | START (it reads OK); under Modern UI also ATTACK |
 | ENTER in the sage's name box (Modern UI) | START, reading OK |
 | ENTER on the pause: resume | the menu's Resume, the gear |
-| SAVE / LOAD (quick save / load) | the menu's main page: **Quick save**, **Quick load** (2 taps: gear, the row); Save state / Load state for the slots |
+| SAVE / LOAD (quick save / load) | the menu's main page: the **⚡** square at the right end of **Save state** / **Load state** (2 taps: gear, the square, #160); the rest of the row opens the page with the slots |
 | SPD (the F9 dialog) | the menu's Speed row; the strip's − / + with **Speed buttons** on |
 | F7 (Restore Game) without a keyboard | the menu's main page: **Restore game** |
 
@@ -527,20 +527,20 @@ quits while it is up.  Pages:
 
 | page | rows |
 |---|---|
-| (main) | Resume · *Speed (Modern UI only)* · Save state › · Load state › · *Quick save · Quick load (mobile, #154)* · Restore game (F7, #154) · Display › · Audio › · Game › · Fixes › · Controls › · Map · Legend › · Quit › |
+| (main) | Resume · *Speed (Modern UI only)* · Save state › ⚡ · Load state › ⚡ (split rows, #160, below) · Restore game (F7, #154) · Display › · Audio › · Game › · Fixes › · Controls › · Map · Legend › · Quit › |
 | Save state / Load state | Quick save (load) and slots 1-9, each with its time or *empty*; the same files as Ctrl+. / Ctrl+1-9 and Ctrl+\ / Alt+1-9.  Picking one resumes and the save / load runs at the end of that frame, as the keys do; empty slots, and anywhere the keys would be refused (a shop, the status screen, a dialogue), are dimmed |
 | Display | Filter (F3), Zoom (Z: on / off, or the four levels in the wide view), Widescreen (W), Smooth scrolling (T), Split step (#143), Aspect (4:3 / 1:1, live), Fullscreen (F11, desktop only), Orientation (Portrait / Landscape, mobile only, live), Video driver (*next start*) |
 | Audio | Music (F1), Sound effects (F2), Sound device (AdLib / PC speaker / Tandy, *next start*) |
 | Game | Speed 0-9 (the F9 digit, live; left / right step it; saved as `speed=`, #145), Modern UI (#152), Modern controls (#154), and the attack shortcuts |
 | Fixes | opt-in fixes of the original's own bugs and changes to its pacing (#144), all off by default: Feather to last sage (#150), Fast shops & talk (#148), both below |
-| Controls | desktop: every action and its keys, generated from the live binding table (so a `key.*` rebinding shows); mobile: on-screen controls Auto / On / Off, size, height (Lowest .. Highest, `touch.height`, #157), opacity, vibrate on press, Speed buttons (the touch − SPEED + strip under Modern UI, off by default, `touch.speed_strip`, #154) |
+| Controls | desktop: every action and its keys, generated from the live binding table (so a `key.*` rebinding shows); mobile: on-screen controls Auto / On / Off, size, height (Lowest .. Highest, `touch.height`, #157), Buttons row (Top / Bottom, `touch.pills`, #160), opacity, vibrate on press, Speed buttons (the touch − SPEED + strip under Modern UI, off by default, `touch.speed_strip`, #154) |
 | Map | the M viewer (caverns only) |
 | Legend | the compendium (L, #149, below): Items › · Weapons & shields › · Spells › · Towns › · Bosses › · Enemies › · Hide unreached |
 | Quit | *Quit the game?* — *No, keep playing* first, then *Yes, quit* |
 
 Every row calls the function its hotkey calls, so a change applies at once and is remembered in
 `zeliard.ini` exactly as the hotkey's is (at exit); the menu's own additions are `touch=auto|on|off`
-plus `touch.size` / `touch.height` / `touch.opacity` / `touch.haptics` / `touch.speed_strip` / `orientation=portrait|landscape`, `modern_controls`, `fix_feather` and `fast_talk` when changed there, and a video driver or sound device picked for
+plus `touch.size` / `touch.height` / `touch.pills` / `touch.opacity` / `touch.haptics` / `touch.speed_strip` / `orientation=portrait|landscape`, `modern_controls`, `fix_feather` and `fast_talk` when changed there, and a video driver or sound device picked for
 the next start.  Two layouts, `--menu-layout desktop|mobile` (Android defaults to mobile):
 
 * **desktop**: a compact centred panel, the hotkey next to each row, ◂ value ▸ choices; arrows /
@@ -549,6 +549,20 @@ the next start.  Two layouts, `--menu-layout desktop|mobile` (Android defaults t
   round back button, switches, arrow buttons and draggable sliders, a page that scrolls under a
   finger; anchored low in portrait (the paused picture stays in view above it), a capped column in
   landscape.  The touch controls stay drawn under it but take no fingers while it is up.
+
+**Save state / Load state are split rows** (#160, `MK_SPLIT`; they replace #154's separate Quick save
+and Quick load rows, in both layouts now).  Most of the row opens the page with the slots (›); a
+square at its right end, marked with a gold lightning bolt, does a **quick save** / **quick load**
+(the Ctrl+. / Ctrl+\ slot) and resumes.  The quick slot's time (or *empty*) is shown in the row,
+right-aligned before the ›, smaller when it has to be; the Load square is dimmed while there is no
+quick save, and the Save square wherever saving is refused.
+
+* touch / mouse: tap the square for the quick action, anywhere else on the row for the page; the
+  mouse hovering the square focuses it;
+* keys / pad: on the row, **Enter** / **A** opens the page and **Right** (d-pad right) moves the focus
+  onto the square (a gold ring), where **Enter** / **A** does the quick action and **Left** comes back;
+  **Up** / **Down** leave the row on its main part.  With the square dimmed, Right opens the page as
+  on any submenu row.  The desktop footer says which (*Enter: open   Right: quick save*).
 
 The text is the public-domain X11 8x13 bold font (`menufont.c`, generated by
 `tools/gen_menufont.py`), drawn from a texture atlas at an integer scale.  Presentation and input
@@ -1184,7 +1198,7 @@ scroll_row 61).  The map header's own start (26,16) is a different entry; use
   a controller is used, or a controller is plugged in (an OSD says so; a touch brings it
   back); `zeliard.ini` takes `touch.size` (percent, 50-200, default 100) and `touch.opacity`
   (percent, 10-100, default 50) and `touch.height` (`lowest`, `low`, `middle`, `high`, `highest`
-  or the digit 0-4; default `middle`, #157).
+  or the digit 0-4; default `middle`, #157) and `touch.pills` (`top` or `bottom`, default `top`, #160).
   **Modern UI** (#152; `modern_ui=0|1` in `zeliard.ini`, `--modern-ui` / `--no-modern-ui` /
   `--modern-ui=0|1`, Game → Modern UI in the menu; **on by default on Android**, off elsewhere):
   nothing in normal play needs a keyboard.  The strip loses Z, 1-9, Y and N and shows the game
@@ -1227,6 +1241,17 @@ scroll_row 61).  The map header's own start (26,16) is a different entry; use
   strip's grid (left) and the pills (right), Middle lifting them half of that.  Over the picture
   (no pillar room) the height does nothing.  Only the stick and the buttons move, never their size,
   the system row, the strip or the pills.
+  **Buttons row** (#160, `touch.pills=top|bottom`, Controls → **Buttons row**; `touch_set_pills`,
+  `touch_layout_pills`): where the modern look's system row (⚙, START, MAP, ZOOM, FF) sits.  **Top**
+  (the default) is #154's place.  **Bottom**, portrait: the row at the foot of the screen, 0.045 w
+  plus the pad above the bottom edge (clear of the Android gesture bar); the strip moves up right
+  under the picture; the stick and the diamond re-flow between the strip and the row, their sizes
+  capped to that room, Lowest just above the row and Highest just under the strip, so no Height
+  level can reach the row.  Bottom, landscape (beside the picture): each column's pills go to its
+  foot — ⚙ and START under the stick, MAP, ZOOM and FF under the diamond — the stick and the
+  diamond stand on them and the strip's grid moves to the top of the left column; Height lifts the
+  stick and the diamond from there as before.  Over the picture (no pillar room) and in the
+  classic look (whose portrait pills are at the bottom already) the setting does nothing.
   The layout, hit-test, stick sectors and finger state are pure C (no SDL calls);
   `test_touch` unit-tests them (every control's hit, the strip / pill / cluster order,
   multi-finger independence, the stick zones and diagonals, the panel and pillar layouts at
@@ -1236,10 +1261,14 @@ scroll_row 61).  The map header's own start (26,16) is a different entry; use
   sizes: the diamond and its hits, the system row, JUMP's own input and latch, START, the town and
   dialog labels, the classic layout back byte for byte when both toggles are off; #157's five heights in both
   looks at seven window sizes: inside the window, off the picture, nothing overlapping, each step
-  higher, Highest under the strip, Lowest clear of the gesture bar, Middle the default), built and run separately from `make test` like
+  higher, Highest under the strip, Lowest clear of the gesture bar, Middle the default; #160's pill row at
+  the bottom at nine window sizes, four touch sizes and every height: inside the window, nothing overlapping, the row under
+  the stick and the diamond and clear of the gesture bar, Top byte for byte the old layout, the classic
+  look and the overlay untouched), built and run separately from `make test` like
   `test_present`.  `./test_touch --shot DIR frame.ppm` also renders the overlay over a game
   frame into `DIR/overlay_*.png` (the Modern UI strip into `DIR/modern_*.png`, and every height
-  of both looks, portrait and landscape, into `DIR/height_*.png`) with the SDL
+  of both looks, portrait and landscape, into `DIR/height_*.png`, and the pill row at the top and
+  the bottom at Low, Middle and High into `DIR/pills_*.png`) with the SDL
   dummy driver and a software renderer.
 * `prompt.c` / `prompt.h` — Modern UI's answers to the keyboard prompts (#152 step 2, *Modern
   UI and the prompts* above): which `restore.c` / `speed.c` key a pad or touch input stands for,
@@ -1533,7 +1562,7 @@ scroll_row 61).  The map header's own start (26,16) is a different entry; use
     same eight through `audio_sfx_pace(2)`, handed over four at a time as a callback
     chunk sees them, come out as eight separate blips 2 ticks apart (measured on the
     rendered WAV, quarter-tick windows of the sample-to-sample difference).
-* `test_config.c` — 216 assertions over the settings file (#42, the smooth modes #138, the `touch=`, `touch.haptics` and `orientation` keys #139, `split_step` #143, `fix_feather` #150, `fast_talk` #148, `speed` #145, `modern_ui` #152, `modern_controls` and `touch.speed_strip` #154, `touch.height` #157), the attack-shortcut pulse machine, where Modern controls' JUMP goes (`ctl_jump`, #154), SWIPE in the air (`swipe_air` / `hero_airborne`, #158) and the in-game menu's model, layout and font (#139: navigation, wrapping choices, sliders, disabled rows, the confirm page, the desktop and mobile rows and layouts, hit-testing): the sentinels
+* `test_config.c` — 292 assertions over the settings file (#42, the smooth modes #138, the `touch=`, `touch.haptics` and `orientation` keys #139, `split_step` #143, `fix_feather` #150, `fast_talk` #148, `speed` #145, `modern_ui` #152, `modern_controls` and `touch.speed_strip` #154, `touch.height` #157, `touch.pills` #160), the attack-shortcut pulse machine, where Modern controls' JUMP goes (`ctl_jump`, #154), SWIPE in the air (`swipe_air` / `hero_airborne`, #158) and the in-game menu's model, layout and font (#139: navigation, wrapping choices, sliders, disabled rows, the confirm page, the desktop and mobile rows and layouts, hit-testing; #160's split Save / Load state rows: Right onto the square and Left off it, Enter on either part, a dim square, the square's rect and hits in both layouts and orientations): the sentinels
   `config_init` leaves, a full `key=value` parse, the lines it ignores (junk, a
   bare `=`, an unknown key, a bad boolean) and the whitespace/CRLF trimming, the
   `on`/`off`/`true`/`no` spellings, a lossless render+parse round trip, the atomic

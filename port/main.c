@@ -1458,6 +1458,7 @@ static const char *const MENU_VIDEO[VID_COUNT] = { "MCGA / VGA", "CGA", "CGA 2-c
 static const char *const MENU_AUDIO[3] = { "AdLib", "PC speaker", "Tandy" };
 static const char *const MENU_TOUCH[3] = { "Auto", "On", "Off" };
 static const char *const MENU_HEIGHT[5] = { "Lowest", "Low", "Middle", "High", "Highest" };   /* #157 touch.height */
+static const char *const MENU_PILLS[2] = { "Top", "Bottom" };                                  /* #160 touch.pills */
 
 /* #139 step 2: portrait or landscape.  Android turns the screen (ZeliardActivity,
  * through platform.c); a desktop window has no orientation, so it is turned
@@ -1517,6 +1518,7 @@ static int mh_get(void *ctx, int id, int arg)
     case MI_TOUCH_SIZE:    return a->touch.size;
     case MI_TOUCH_OPACITY: return a->touch.opacity;
     case MI_TOUCH_HEIGHT:  return a->touch.height;
+    case MI_TOUCH_PILLS:   return a->touch.pills;
     case MI_TOUCH_HAPTICS: return a->haptics;
     case MI_ORIENTATION:   return a->landscape;
     case MI_LEG_HIDE:      return a->legend_hide;
@@ -1551,6 +1553,7 @@ static void mh_set(void *ctx, int id, int arg, int v)
     case MI_TOUCH_SIZE: touch_set_size(&a->touch, v); a->touch_cfg = 1; break;
     case MI_TOUCH_OPACITY: touch_set_opacity(&a->touch, v); a->touch_cfg = 1; break;
     case MI_TOUCH_HEIGHT: touch_set_height(&a->touch, v); a->touch_cfg = 1; break;   /* #157 */
+    case MI_TOUCH_PILLS: touch_set_pills(&a->touch, v); a->touch_cfg = 1; break;     /* #160 */
     case MI_TOUCH_HAPTICS: a->haptics = v != 0; a->touch_cfg = 1; if (a->haptics) platform_haptic_tick(); break;
     case MI_ORIENTATION: orientation_set(a, v); a->touch_cfg = 1; break;
     case MI_LEG_HIDE:   a->legend_hide = v != 0; a->legend_dirty = 1; PREFS_CHANGED(a); break;   /* #149 */
@@ -1589,6 +1592,7 @@ static void mh_text(void *ctx, int id, int arg, int v, char *out, size_t n)
     case MI_TOUCH_MODE: snprintf(out, n, "%s", MENU_TOUCH[v >= 0 && v < 3 ? v : 0]); break;
     case MI_TOUCH_SIZE: case MI_TOUCH_OPACITY: snprintf(out, n, "%d%%", v); break;
     case MI_TOUCH_HEIGHT: snprintf(out, n, "%s", MENU_HEIGHT[v >= 0 && v < 5 ? v : 2]); break;
+    case MI_TOUCH_PILLS: snprintf(out, n, "%s", MENU_PILLS[v == 1]); break;
     case MI_ORIENTATION: snprintf(out, n, "%s", v ? "Landscape" : "Portrait"); break;
     case MI_SAVE_SLOT: case MI_LOAD_SLOT:
         if (!menu_slot_time(a, arg, out, n)) snprintf(out, n, "empty");
@@ -2412,7 +2416,8 @@ static void usage(void)
         "              F3 or V cycles them (presentation only, the framebuffer is untouched)\n"
         "  --touch M   on-screen touch controls: auto (default: shown on the first touch,\n"
         "              hidden again by keyboard or controller use), on or off; size, opacity and\n"
-        "              height are touch.size / touch.opacity / touch.height in zeliard.ini\n"
+        "              height are touch.size / touch.opacity / touch.height in zeliard.ini,\n"
+        "              the pill row's place touch.pills=top|bottom\n"
         "  --fullscreen  start full-screen (F or F11, or Alt+Enter, toggles; Esc opens the menu, Q quits)\n"
         "  --menu-layout L  the in-game menu's look: desktop (default) or mobile (the phone layout,\n"
         "              the default on Android); the web page has no in-game menu\n"
@@ -3927,6 +3932,7 @@ static void config_capture(Config *c, const App *a, const char *dir, int backend
         c->touch_size = a->touch.size;
         c->touch_opacity = a->touch.opacity;
         c->touch_height = a->touch.height;               /* #157 */
+        c->touch_pills = a->touch.pills;                 /* #160 */
         c->touch_haptics = a->haptics;
         c->touch_speed_strip = a->touch.speed_strip;   /* #154 */
         snprintf(c->orientation, sizeof c->orientation, "%s", a->landscape ? "landscape" : "portrait");
@@ -4238,6 +4244,7 @@ int main(int argc, char **argv)
     touch_set_controls(&a.touch, a.modern_ctl);
     touch_set_speed_strip(&a.touch, !a.headless && cfg.touch_speed_strip == 1);
     if (!a.headless && cfg.touch_height >= 0) touch_set_height(&a.touch, cfg.touch_height);   /* #157: Middle unless set */
+    if (!a.headless && cfg.touch_pills >= 0) touch_set_pills(&a.touch, cfg.touch_pills);      /* #160: Top unless set */
 #endif
     a.haptics = cfg.touch_haptics != 0;                   /* #139: on unless switched off */
     a.landscape = !strcmp(cfg.orientation, "landscape");

@@ -833,6 +833,97 @@ static void t_height(void)
        touch_height_by_name("1") == TOUCH_HEIGHT_LOW && touch_height_by_name("top") == -1, "the touch.height names");
 }
 
+/* #160: touch.pills, the modern pill row at the top of the controls (the default) or the bottom */
+static int pills_top(const TouchLayout *L)
+{
+    static const int P[5] = { TC_GEAR, TC_ITEMS, TC_MAP, TC_SPEED, TC_TURBO };
+    int t = L->c[P[0]].y;
+    for (int i = 1; i < 5; i++) if (L->c[P[i]].y < t) t = L->c[P[i]].y;
+    return t;
+}
+static int pills_bot(const TouchLayout *L)
+{
+    static const int P[5] = { TC_GEAR, TC_ITEMS, TC_MAP, TC_SPEED, TC_TURBO };
+    int b = 0;
+    for (int i = 0; i < 5; i++) if (L->c[P[i]].y + L->c[P[i]].h > b) b = L->c[P[i]].y + L->c[P[i]].h;
+    return b;
+}
+static void t_pills(void)
+{
+    printf("touch pills     ");
+    static const struct { int w, h; } SZ[] = { {1080, 2400}, {390, 844}, {720, 1280}, {1080, 2340}, {1440, 3200}, {2400, 1080}, {844, 390}, {1280, 720}, {2340, 1080} };
+    for (unsigned k = 0; k < sizeof SZ / sizeof SZ[0]; k++) {
+        int w = SZ[k].w, h = SZ[k].h, cx, cy, cw, ch;
+        picture(w, h, &cx, &cy, &cw, &ch);
+        for (int sz = TOUCH_SIZE_MIN; sz <= TOUCH_SIZE_MAX; sz += 50) {
+            TouchLayout T[TOUCH_HEIGHT_LEVELS], B[TOUCH_HEIGHT_LEVELS], def, cl, clb;
+            int ok = 1, clear = 1, rising = 1, same = 1, under = 1, fixed = 1;
+            for (int lv = 0; lv < TOUCH_HEIGHT_LEVELS; lv++) {
+                touch_layout_pills(&T[lv], w, h, sz, cx, cy, cw, ch, TST_MODERN, lv, TOUCH_PILLS_TOP);
+                touch_layout_pills(&B[lv], w, h, sz, cx, cy, cw, ch, TST_MODERN, lv, TOUCH_PILLS_BOTTOM);
+                touch_layout_full(&def, w, h, sz, cx, cy, cw, ch, TST_MODERN, lv);
+                if (memcmp(&def, &T[lv], sizeof def)) same = 0;          /* Top is #154 / #157's layout, unchanged */
+                const TouchLayout *b = &B[lv];
+                if (b->overlay != T[lv].overlay) ok = 0;
+                if (b->overlay) {                                        /* over the picture: the overlay as it was */
+                    TouchLayout bt = *b; bt.pills = T[lv].pills;
+                    if (memcmp(&bt, &T[lv], sizeof bt)) fixed = 0;
+                    continue;
+                }
+                if (!lay_ok(b)) ok = 0;
+                int sbot = b->stick_cy + b->stick_r, abot = act_bot(b), ptop = pills_top(b);
+                if (sbot >= ptop && b->portrait) clear = 0;              /* portrait: everything above the row */
+                if (!b->portrait) {                                      /* landscape: each column's pills under its controls */
+                    if (sbot > b->c[TC_GEAR].y || abot > b->c[TC_MAP].y || pills_bot(b) != h - b->unit / 2) clear = 0;
+                    if (b->c[TC_GEAR].x + b->c[TC_GEAR].w > cx || b->c[TC_MAP].x < cx + cw) clear = 0;
+                }
+                if (abot >= ptop && b->portrait) clear = 0;
+                if (lv && b->stick_cy >= B[lv - 1].stick_cy) rising = 0;
+                if (b->portrait) {
+                    int strip_bot = b->c[TC_ZOOM].y + b->c[TC_ZOOM].h;
+                    if (b->c[TC_ZOOM].y >= ptop || b->stick_cy - b->stick_r <= strip_bot || act_top(b) <= strip_bot) under = 0;
+                    if (h - pills_bot(b) < w * 6 / 100) clear = 0;      /* clear of the gesture bar */
+                }
+            }
+            ck(same, "%dx%d %d%%: Top is the layout as it was", w, h, sz);
+            ck(ok, "%dx%d %d%%: Bottom lays out at every height inside the window, off the picture, nothing overlapping (or over it where Top is)", w, h, sz);
+            if (B[0].overlay) { ck(fixed, "%dx%d %d%%: over the picture the setting does nothing", w, h, sz); continue; }
+            ck(clear, "%dx%d %d%%: Bottom puts the row under the stick and the diamond, clear of the gesture bar", w, h, sz);
+            ck(rising, "%dx%d %d%%: each height step is still higher", w, h, sz);
+            if (B[0].portrait) {
+                ck(under, "%dx%d %d%%: the strip stays under the picture, the controls between it and the row", w, h, sz);
+                ck(pills_top(&B[2]) > pills_top(&T[2]) && B[2].c[TC_ZOOM].y < T[2].c[TC_ZOOM].y, "%dx%d %d%%: the row went down, the strip up", w, h, sz);
+            } else {
+                ck(pills_top(&B[2]) > B[2].stick_cy && pills_top(&T[2]) < T[2].stick_cy, "%dx%d %d%%: landscape: the pills went from above the stick to under it", w, h, sz);
+            }
+            /* the classic look keeps its own rows */
+            touch_layout_pills(&cl, w, h, sz, cx, cy, cw, ch, TST_CLASSIC, 2, TOUCH_PILLS_TOP);
+            touch_layout_pills(&clb, w, h, sz, cx, cy, cw, ch, TST_CLASSIC, 2, TOUCH_PILLS_BOTTOM);
+            clb.pills = cl.pills;
+            ck(!memcmp(&cl, &clb, sizeof cl), "%dx%d %d%%: the classic look ignores it", w, h, sz);
+        }
+    }
+    /* the Touch side: Top out of the box, set live, kept across the other re-layouts, hits where drawn */
+    Touch t; int cx, cy, cw, ch;
+    touch_init(&t, TOUCH_ON, -1, -1);
+    picture(1080, 2400, &cx, &cy, &cw, &ch);
+    touch_set_content(&t, 1080, 2400, cx, cy, cw, ch);
+    touch_set_controls(&t, 1);
+    ck(t.pills == TOUCH_PILLS_TOP && t.L.pills == TOUCH_PILLS_TOP, "touch_init: Top");
+    int top_y = t.L.c[TC_GEAR].y;
+    touch_set_pills(&t, TOUCH_PILLS_BOTTOM);
+    ck(t.L.pills == TOUCH_PILLS_BOTTOM && t.L.c[TC_GEAR].y > top_y + 1000, "touch_set_pills re-lays out at once");
+    touch_set_height(&t, TOUCH_HEIGHT_HIGH); touch_set_size(&t, 120); touch_set_modern(&t, 1); touch_set_dialog(&t, 1);
+    ck(t.L.pills == TOUCH_PILLS_BOTTOM, "...and is kept across the other re-layouts");
+    int x, y; centre(&t.L, TC_GEAR, &x, &y);
+    ck(touch_hit(&t.L, x, y) == TC_GEAR, "...the gear hits where it is drawn");
+    touch_set_pills(&t, 7);
+    ck(t.pills == TOUCH_PILLS_TOP, "...anything else is Top");
+    ck(!strcmp(touch_pills_name(TOUCH_PILLS_BOTTOM), "bottom") && !strcmp(touch_pills_name(TOUCH_PILLS_TOP), "top") &&
+       touch_pills_by_name("bottom") == TOUCH_PILLS_BOTTOM && touch_pills_by_name("top") == TOUCH_PILLS_TOP && touch_pills_by_name("low") == -1,
+       "the touch.pills names");
+}
+
 static void t_visibility(void)
 {
     printf("auto / on / off ");
@@ -891,7 +982,7 @@ static uint8_t *load_ppm(const char *path, int *w, int *h)
 }
 
 /* one overlay shot: returns 1 when the renderer is not there */
-static int one_shot(const char *dir, const uint8_t *rgb, int sw, int sh, const char *name, int w, int h, int modern, int keys, int labels, int mctl, int height)
+static int one_shot(const char *dir, const uint8_t *rgb, int sw, int sh, const char *name, int w, int h, int modern, int keys, int labels, int mctl, int height, int pills)
 {
         present_set_portrait_top(1);
         SDL_Surface *surf = SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, SDL_PIXELFORMAT_ARGB8888);
@@ -906,6 +997,7 @@ static int one_shot(const char *dir, const uint8_t *rgb, int sw, int sh, const c
         Touch t;
         touch_init(&t, TOUCH_ON, -1, -1);
         touch_set_height(&t, height);
+        touch_set_pills(&t, pills);
         { int cx, cy, cw, ch; picture(w, h, &cx, &cy, &cw, &ch); touch_set_content(&t, w, h, cx, cy, cw, ch); }
         touch_set_controls(&t, mctl);
         touch_set_modern(&t, modern); touch_set_keys(&t, keys);
@@ -962,7 +1054,7 @@ static int shot(const char *dir, const char *ppm)
         { "modern_yesno_1080x2400.png", 1080, 2400, 1, TK_YN, TL_YESNO }, { "modern_okback_2400x1080.png", 2400, 1080, 1, TK_DIGITS, TL_OKBACK },
         { "modern_sage_1080x2400.png", 1080, 2400, 1, TK_NEW, TL_PICKBACK }, { "modern_sage_2400x1080.png", 2400, 1080, 1, TK_NEW, TL_PICKBACK } };
     for (unsigned s = 0; s < sizeof shots / sizeof shots[0]; s++)
-        if (one_shot(dir, rgb, sw, sh, shots[s].name, shots[s].w, shots[s].h, shots[s].modern, shots[s].keys, shots[s].labels, 0, TOUCH_HEIGHT_DEF)) return 0;
+        if (one_shot(dir, rgb, sw, sh, shots[s].name, shots[s].w, shots[s].h, shots[s].modern, shots[s].keys, shots[s].labels, 0, TOUCH_HEIGHT_DEF, TOUCH_PILLS_TOP)) return 0;
     /* #157: every height, both looks, a phone upright and sideways */
     static const struct { const char *o; int w, h; } OR[] = { { "portrait", 1080, 2400 }, { "landscape", 2400, 1080 } };
     for (int look = 0; look < 2; look++)
@@ -970,7 +1062,15 @@ static int shot(const char *dir, const char *ppm)
             for (int lv = 0; lv < TOUCH_HEIGHT_LEVELS; lv++) {
                 char name[96];
                 snprintf(name, sizeof name, "height_%s_%s_%d-%s.png", look ? "modern" : "classic", OR[o].o, lv, touch_height_name(lv));
-                if (one_shot(dir, rgb, sw, sh, name, OR[o].w, OR[o].h, look, 0, 0, look, lv)) return 0;   /* modern: Modern UI + controls, Android's defaults */
+                if (one_shot(dir, rgb, sw, sh, name, OR[o].w, OR[o].h, look, 0, 0, look, lv, TOUCH_PILLS_TOP)) return 0;   /* modern: Modern UI + controls, Android's defaults */
+            }
+    /* #160: the modern pill row at the top and the bottom, at Low, Middle and High */
+    for (unsigned o = 0; o < 2; o++)
+        for (int p = 0; p < 2; p++)
+            for (int lv = TOUCH_HEIGHT_LOW; lv <= TOUCH_HEIGHT_HIGH; lv++) {
+                char name[96];
+                snprintf(name, sizeof name, "pills_%s_%s_%d-%s.png", touch_pills_name(p), OR[o].o, lv, touch_height_name(lv));
+                if (one_shot(dir, rgb, sw, sh, name, OR[o].w, OR[o].h, 1, 0, 0, 1, lv, p)) return 0;
             }
     free(rgb);
     SDL_Quit();
@@ -990,6 +1090,7 @@ int main(int argc, char **argv)
     t_modern();     printf("ok\n");
     t_controls();   printf("ok\n");
     t_height();     printf("ok\n");
+    t_pills();      printf("ok\n");
     t_visibility(); printf("ok\n");
     printf("%d checks, %d failures\n", checks, failures);
     if (argc >= 3 && !strcmp(argv[1], "--shot")) {

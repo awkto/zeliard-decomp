@@ -58,6 +58,7 @@ typedef struct Config {
     int  touch_opacity;                 /* touch.opacity, percent; -1 = unset (#54) */
     int  touch_haptics;                 /* touch.haptics: vibrate on a control press (Android), 0/1; -1 = unset (on) (#139) */
     int  touch_height;                  /* touch.height: the stick and buttons' height, 0..4 (lowest low middle high highest); -1 = unset (middle) (#157) */
+    int  touch_pills;                   /* touch.pills: the modern pill row, 0 top 1 bottom; -1 = unset (top) (#160) */
     int  touch_speed_strip;             /* touch.speed_strip: the - SPEED n + strip on screen (Modern UI), 0/1; -1 = unset (hidden) (#154) */
     char orientation[CONFIG_STR_MAX];   /* orientation: portrait / landscape (Android; the phone default is portrait); "" = unset (#139) */
     /* #42 step 2: key remapping.  `key.<action>` and `pad.<action>` are kept in

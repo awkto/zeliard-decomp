@@ -118,7 +118,9 @@ static void system_row(TouchLayout *L, int x0, int x1, int y, int bw, int bh, in
 /* Portrait: the system row right under the picture (out of the thumbs' way, never pressed by
  * accident), the strip under it (empty in play unless the game prompts or the speed strip is on),
  * then the big stick and the diamond low in the panel where the thumbs rest, clear of the
- * gesture bar.  Stick r = 0.19w, buttons r = 0.095w at 100%. */
+ * gesture bar.  Stick r = 0.19w, buttons r = 0.095w at 100%.  #160 touch.pills=bottom: the strip
+ * right under the picture, the system row at the foot (0.045w above the bottom edge plus the pad,
+ * clear of the gesture bar), the stick and the diamond between them; Lowest sits just above the row. */
 static void build_below_modern(TouchLayout *L, int w, int h, int size_pct)
 {
     int top = L->cy + L->ch;
@@ -128,21 +130,22 @@ static void build_below_modern(TouchLayout *L, int w, int h, int size_pct)
     int maxh = h * 45 / 1000;
     int bw = w * 16 / 100, bh = w * 8 / 100;
     if (bh > maxh) bh = maxh;
-    int py = top + pad;
+    int bottom = L->pills == TOUCH_PILLS_BOTTOM;
+    int py = bottom ? h - pad - w * 45 / 1000 - bh : top + pad;
     system_row(L, pad, w - pad, py, bw, bh, gap);
     int nw = (w - 2 * pad - gap * (TC_NSTRIP - 1)) / TC_NSTRIP;
     int nh = nw * 115 / 100;
     if (nh > maxh) nh = maxh;
-    int ny = py + bh + 2 * gap;
+    int ny = bottom ? top + pad : py + bh + 2 * gap;
     for (int i = 0; i < TC_NSTRIP; i++) set_ctl(L, strip_id(i), TSH_RECT, pad + i * (nw + gap), ny, nw, nh, "");
-    int row_top = ny + nh + 3 * gap, row_bot = h - pad - w * 60 / 1000, region = row_bot - row_top;
+    int row_top = ny + nh + 3 * gap, row_bot = bottom ? py - 3 * gap : h - pad - w * 60 / 1000, region = row_bot - row_top;
     int sr = w * 19 / 100 * size_pct / 100, ar = w * 95 / 1000 * size_pct / 100;
     if (sr > region * 40 / 100) sr = region * 40 / 100;
     if (ar > region * 17 / 100) ar = region * 17 / 100;
     int room = w - 2 * pad - 2 * nudge;
     while (sr > 8 && ar > 8 && 2 * sr + 2 * gap + DIAMOND_W(ar) > room) { sr = sr * 95 / 100; ar = ar * 95 / 100; }
     int block = 2 * sr > DIAMOND_W(ar) ? 2 * sr : DIAMOND_W(ar);
-    int lo = row_bot - block / 2 - w * 70 / 1000;      /* Lowest: where #154 put them, low where the thumbs rest */
+    int lo = row_bot - block / 2 - (bottom ? 0 : w * 70 / 1000);   /* Lowest: where #154 put them, low where the thumbs rest (#160: on the pills) */
     if (lo - block / 2 < row_top) lo = row_top + block / 2;
     int hi = row_top + block / 2;                      /* Highest: right under the strip */
     int mid = height_pos(L->height, lo, (lo + hi) / 2, hi);   /* #157 */
@@ -170,25 +173,30 @@ static void lift_pillars(TouchLayout *L, int ltop, int rtop)
 }
 
 /* Landscape beside the picture: gear + START over the strip's 4 x 3 grid and the stick in the
- * left column; MAP, ZOOM, FF over the diamond in the right one. */
+ * left column; MAP, ZOOM, FF over the diamond in the right one.  #160 touch.pills=bottom: the
+ * pills at the foot of both columns instead, the grid at the top, the stick and the diamond on
+ * the pills (and lifted from there by the height). */
 static void build_pillars_modern(TouchLayout *L, int w, int h, int u)
 {
     int m = u / 2, pl = L->cx, pr = w - L->cx - L->cw;
     int bw = u * 3 / 2, bh = u * 4 / 5, bg = u / 5;
     if (3 * bw + 2 * bg > pr - 2 * m) bw = (pr - 2 * m - 2 * bg) / 3;
     if (2 * bw + bg > pl - 2 * m) bw = (pl - 2 * m - bg) / 2;
+    int bottom = L->pills == TOUCH_PILLS_BOTTOM;
+    int py = bottom ? h - m - bh : m;                                /* the pills' row */
+    int foot = bottom ? h - m - bh - bg : h - m;                     /* the stick and the diamond stand on this */
     int lx = (pl - (2 * bw + bg)) / 2;
-    set_ctl(L, TC_GEAR,  TSH_RECT, lx, m, bw, bh, "");
-    set_ctl(L, TC_ITEMS, TSH_RECT, lx + bw + bg, m, bw, bh, "");
+    set_ctl(L, TC_GEAR,  TSH_RECT, lx, py, bw, bh, "");
+    set_ctl(L, TC_ITEMS, TSH_RECT, lx + bw + bg, py, bw, bh, "");
     int rx = L->cx + L->cw + (pr - (3 * bw + 2 * bg)) / 2;
-    set_ctl(L, TC_MAP,   TSH_RECT, rx, m, bw, bh, "");
-    set_ctl(L, TC_SPEED, TSH_RECT, rx + bw + bg, m, bw, bh, "");
-    set_ctl(L, TC_TURBO, TSH_RECT, rx + 2 * (bw + bg), m, bw, bh, "");
+    set_ctl(L, TC_MAP,   TSH_RECT, rx, py, bw, bh, "");
+    set_ctl(L, TC_SPEED, TSH_RECT, rx + bw + bg, py, bw, bh, "");
+    set_ctl(L, TC_TURBO, TSH_RECT, rx + 2 * (bw + bg), py, bw, bh, "");
     int sr = u * 8 / 5;
-    stick_at(L, pl / 2, h - m - sr, sr);
+    stick_at(L, pl / 2, foot - sr, sr);
     int cell = u * 95 / 100, mc = (pl - 2 * m) * 100 / 436;
     if (cell > mc) cell = mc;
-    int y0 = m + bh + 2 * bg, ybot = h - m - 2 * sr - bg;           /* the grid sits between the pills and the stick */
+    int y0 = bottom ? m : m + bh + 2 * bg, ybot = foot - 2 * sr - bg;   /* the grid sits between the pills (or the top) and the stick */
     int mh = (ybot - y0) * 100 / 324;                                /* 3 cells + 2 gaps of 12% */
     if (cell > mh) cell = mh;
     if (cell < 4) cell = 4;
@@ -196,8 +204,8 @@ static void build_pillars_modern(TouchLayout *L, int w, int h, int u)
     for (int i = 0; i < TC_NSTRIP; i++)
         set_ctl(L, strip_id(i), TSH_RECT, x0 + (i % 4) * (cell + g), y0 + (i / 4) * (cell + g), cell, cell, "");
     int ar = u * 8 / 10;
-    diamond(L, L->cx + L->cw + pr / 2, h - m - DIAMOND_D(ar) - ar, ar);
-    lift_pillars(L, y0 + 3 * cell + 2 * g + bg, m + bh + bg);
+    diamond(L, L->cx + L->cw + pr / 2, foot - DIAMOND_D(ar) - ar, ar);
+    lift_pillars(L, y0 + 3 * cell + 2 * g + bg, bottom ? m : m + bh + bg);
 }
 
 /* Over the picture (no free space): stick bottom-left, diamond bottom-right, the strip along the
@@ -338,7 +346,7 @@ static int layout_ok(const TouchLayout *L)
 
 static void reset(TouchLayout *L)
 {
-    for (int i = 0; i < TC_COUNT; i++) memset(&L->c[i], 0, sizeof L->c[i]);   /* L->style and L->height stay */
+    for (int i = 0; i < TC_COUNT; i++) memset(&L->c[i], 0, sizeof L->c[i]);   /* L->style, L->height and L->pills stay */
     L->overlay = L->panel = 0; L->panel_y = 0;
 }
 
@@ -349,9 +357,15 @@ void touch_layout_style(TouchLayout *L, int w, int h, int size_pct, int cx, int 
 
 void touch_layout_full(TouchLayout *L, int w, int h, int size_pct, int cx, int cy, int cw, int ch, int style, int height)
 {
+    touch_layout_pills(L, w, h, size_pct, cx, cy, cw, ch, style, height, TOUCH_PILLS_TOP);
+}
+
+void touch_layout_pills(TouchLayout *L, int w, int h, int size_pct, int cx, int cy, int cw, int ch, int style, int height, int pills)
+{
     memset(L, 0, sizeof *L);
     L->style = style == TST_MODERN ? TST_MODERN : TST_CLASSIC;
     L->height = clampi(height, 0, TOUCH_HEIGHT_LEVELS - 1);
+    L->pills = pills == TOUCH_PILLS_BOTTOM ? TOUCH_PILLS_BOTTOM : TOUCH_PILLS_TOP;
     const int mod = L->style == TST_MODERN;
     if (w < 1) w = 1;
     if (h < 1) h = 1;
@@ -541,7 +555,7 @@ static void relabel(Touch *t)
 void touch_resize(Touch *t, int w, int h)
 {
     if (w == t->L.win_w && h == t->L.win_h) return;
-    touch_layout_full(&t->L, w, h, t->size, 0, 0, w, h, t->style, t->height);
+    touch_layout_pills(&t->L, w, h, t->size, 0, 0, w, h, t->style, t->height, t->pills);
     relabel(t);
 }
 
@@ -549,7 +563,7 @@ void touch_set_content(Touch *t, int w, int h, int cx, int cy, int cw, int ch)
 {
     const TouchLayout *L = &t->L;
     if (w == L->win_w && h == L->win_h && cx == L->cx && cy == L->cy && cw == L->cw && ch == L->ch) return;
-    touch_layout_full(&t->L, w, h, t->size, cx, cy, cw, ch, t->style, t->height);
+    touch_layout_pills(&t->L, w, h, t->size, cx, cy, cw, ch, t->style, t->height, t->pills);
     relabel(t);
 }
 
@@ -559,7 +573,7 @@ void touch_set_dialog(Touch *t, int on)
     if (on == t->dialog) return;
     t->dialog = on;
     const TouchLayout *L = &t->L;
-    touch_layout_full(&t->L, L->win_w, L->win_h, t->size, L->cx, L->cy, L->cw, L->ch, t->style, t->height);   /* restores the labels */
+    touch_layout_pills(&t->L, L->win_w, L->win_h, t->size, L->cx, L->cy, L->cw, L->ch, t->style, t->height, t->pills);   /* restores the labels */
     relabel(t);
 }
 
@@ -568,7 +582,7 @@ void touch_set_zoom_lit(Touch *t, int on) { t->zoom_lit = on != 0; }
 static void relayout(Touch *t)                  /* the cells back in place, then regrouped */
 {
     const TouchLayout *L = &t->L;
-    touch_layout_full(&t->L, L->win_w, L->win_h, t->size, L->cx, L->cy, L->cw, L->ch, t->style, t->height);
+    touch_layout_pills(&t->L, L->win_w, L->win_h, t->size, L->cx, L->cy, L->cw, L->ch, t->style, t->height, t->pills);
     relabel(t);
 }
 static void restyle(Touch *t) { t->style = (t->modern || t->mctl) ? TST_MODERN : TST_CLASSIC; }
@@ -644,15 +658,30 @@ void touch_set_size(Touch *t, int size_pct)
 {
     t->size = clampi(size_pct, TOUCH_SIZE_MIN, TOUCH_SIZE_MAX);
     const TouchLayout *L = &t->L;
-    touch_layout_full(&t->L, L->win_w, L->win_h, t->size, L->cx, L->cy, L->cw, L->ch, t->style, t->height);
+    touch_layout_pills(&t->L, L->win_w, L->win_h, t->size, L->cx, L->cy, L->cw, L->ch, t->style, t->height, t->pills);
     relabel(t);
 }
 void touch_set_height(Touch *t, int level)
 {
     t->height = clampi(level, 0, TOUCH_HEIGHT_LEVELS - 1);
     const TouchLayout *L = &t->L;
-    touch_layout_full(&t->L, L->win_w, L->win_h, t->size, L->cx, L->cy, L->cw, L->ch, t->style, t->height);
+    touch_layout_pills(&t->L, L->win_w, L->win_h, t->size, L->cx, L->cy, L->cw, L->ch, t->style, t->height, t->pills);
     relabel(t);
+}
+void touch_set_pills(Touch *t, int where)
+{
+    t->pills = where == TOUCH_PILLS_BOTTOM ? TOUCH_PILLS_BOTTOM : TOUCH_PILLS_TOP;
+    const TouchLayout *L = &t->L;
+    touch_layout_pills(&t->L, L->win_w, L->win_h, t->size, L->cx, L->cy, L->cw, L->ch, t->style, t->height, t->pills);
+    relabel(t);
+}
+const char *touch_pills_name(int where) { return where == TOUCH_PILLS_BOTTOM ? "bottom" : "top"; }
+int touch_pills_by_name(const char *s)
+{
+    if (!s) return -1;
+    if (!strcmp(s, "top")) return TOUCH_PILLS_TOP;
+    if (!strcmp(s, "bottom")) return TOUCH_PILLS_BOTTOM;
+    return -1;
 }
 static const char *const HEIGHT_NAME[TOUCH_HEIGHT_LEVELS] = { "lowest", "low", "middle", "high", "highest" };
 const char *touch_height_name(int level) { return HEIGHT_NAME[clampi(level, 0, TOUCH_HEIGHT_LEVELS - 1)]; }
@@ -1039,7 +1068,7 @@ static void signature(const Touch *t, int sig[20])
     int mask = 0, kx, ky;
     for (int i = 0; i < TC_COUNT && i < 31; i++) if (touch_ctl_down(t, i)) mask |= 1 << i;
     touch_knob(t, &kx, &ky);
-    int v[20] = { L->win_w, L->win_h, L->cx, L->cy, L->cw, L->ch, t->size + 1000 * t->height, t->dialog, t->zoom_lit, mask, kx, ky,
+    int v[20] = { L->win_w, L->win_h, L->cx, L->cy, L->cw, L->ch, t->size + 1000 * t->height + 10000 * t->pills, t->dialog, t->zoom_lit, mask, kx, ky,
                   L->overlay, L->panel, 10000 * t->labels + 1000 + 100 * t->modern + 10 * t->keys + t->speed_digit,
                   t->mctl, t->style, t->speed_strip, t->town, 0 };   /* [19] stays 0: touch_invalidate */
     memcpy(sig, v, sizeof v);

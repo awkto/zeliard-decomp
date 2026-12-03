@@ -339,14 +339,14 @@ static void t_ctl_jump(void)
 
 /* ------------------------------------------------------- the in-game menu (#139) */
 /* A fake front end: a few settings as plain ints, an action log. */
-static struct { int filter, zoom, wide, split, feather, fast, modern, mctl, strip, restored, music, speed, tsize, theight, haptics, quit, saved, load_slot, map_ok, acts; char last[32]; } fh;
+static struct { int filter, zoom, wide, split, feather, fast, modern, mctl, strip, restored, music, speed, tsize, theight, haptics, quit, saved, load_slot, map_ok, acts, qsaved, tpills; char last[32]; } fh;
 static int fh_get(void *c, int id, int arg)
 {
     (void)c; (void)arg;
     switch (id) {
     case MI_FILTER: return fh.filter; case MI_ZOOM: return fh.zoom; case MI_WIDE: return fh.wide; case MI_SPLIT: return fh.split; case MI_FIX_FEATHER: return fh.feather; case MI_FAST_TALK: return fh.fast;
     case MI_MODERN_UI: return fh.modern; case MI_MODERN_CTL: return fh.mctl; case MI_SPEED_STRIP: return fh.strip;
-    case MI_MUSIC: return fh.music; case MI_SPEED: return fh.speed; case MI_TOUCH_SIZE: return fh.tsize; case MI_TOUCH_HEIGHT: return fh.theight; case MI_TOUCH_HAPTICS: return fh.haptics;
+    case MI_MUSIC: return fh.music; case MI_SPEED: return fh.speed; case MI_TOUCH_SIZE: return fh.tsize; case MI_TOUCH_HEIGHT: return fh.theight; case MI_TOUCH_PILLS: return fh.tpills; case MI_TOUCH_HAPTICS: return fh.haptics;
     default: return 0;
     }
 }
@@ -356,7 +356,7 @@ static void fh_set(void *c, int id, int arg, int v)
     switch (id) {
     case MI_FILTER: fh.filter = v; break; case MI_ZOOM: fh.zoom = v; break; case MI_WIDE: fh.wide = v; break; case MI_SPLIT: fh.split = v; break; case MI_FIX_FEATHER: fh.feather = v; break; case MI_FAST_TALK: fh.fast = v; break;
     case MI_MODERN_UI: fh.modern = v; break; case MI_MODERN_CTL: fh.mctl = v; break; case MI_SPEED_STRIP: fh.strip = v; break;
-    case MI_MUSIC: fh.music = v; break; case MI_SPEED: fh.speed = v; break; case MI_TOUCH_SIZE: fh.tsize = v; break; case MI_TOUCH_HEIGHT: fh.theight = v; break; case MI_TOUCH_HAPTICS: fh.haptics = v; break;
+    case MI_MUSIC: fh.music = v; break; case MI_SPEED: fh.speed = v; break; case MI_TOUCH_SIZE: fh.tsize = v; break; case MI_TOUCH_HEIGHT: fh.theight = v; break; case MI_TOUCH_PILLS: fh.tpills = v; break; case MI_TOUCH_HAPTICS: fh.haptics = v; break;
     default: break;
     }
 }
@@ -373,10 +373,10 @@ static int fh_count(void *c, int id) { (void)c; return id == MI_ZOOM ? (fh.wide 
 static void fh_text(void *c, int id, int arg, int v, char *out, size_t n)
 {
     (void)c;
-    if (id == MI_LOAD_SLOT || id == MI_SAVE_SLOT) snprintf(out, n, "%s", arg == 3 ? "29 Nov 10:00" : "empty");
+    if (id == MI_LOAD_SLOT || id == MI_SAVE_SLOT) snprintf(out, n, "%s", arg == 3 || (arg == -1 && fh.qsaved) ? "29 Nov 10:00" : "empty");
     else if (id == MI_FILTER) snprintf(out, n, "F%d", v);
 }
-static int fh_enabled(void *c, int id, int arg) { (void)c; return id == MI_LOAD_SLOT ? arg == 3 : id == MI_MAP ? fh.map_ok : 1; }
+static int fh_enabled(void *c, int id, int arg) { (void)c; return id == MI_LOAD_SLOT ? arg == 3 || (arg == -1 && fh.qsaved) : id == MI_MAP ? fh.map_ok : 1; }
 static int fh_info(void *c, int id, int i, char *l, size_t ln, char *v, size_t vn)
 {
     (void)c;
@@ -396,6 +396,76 @@ static int goto_row(Menu *m, const char *label)
     int i = row_of(m, label);
     if (i >= 0) m->cur[m->depth] = i;
     return i;
+}
+
+/* #160: Save state / Load state as split rows: the page on the row, the quick save / load on a square */
+static void t_menu_split(void)
+{
+    printf("menu split rows ");
+    memset(&fh, 0, sizeof fh);
+    for (int lay = 0; lay < 2; lay++) {
+        Menu m;
+        fh.load_slot = 0; fh.qsaved = 0;
+        menu_init(&m, lay ? MENU_SHOW_MOBILE : MENU_SHOW_DESKTOP);
+        menu_open(&m, &FH);
+        int sv = row_of(&m, "Save state"), ld = row_of(&m, "Load state");
+        ck(sv > 0 && ld == sv + 1 && m.row[sv].it->kind == MK_SPLIT && m.row[ld].it->kind == MK_SPLIT, "Save / Load state are split rows, in both layouts");
+        ck(m.row[sv].it->id == MI_SAVE_SLOT && m.row[sv].it->arg == -1 && m.row[ld].it->id == MI_LOAD_SLOT && m.row[ld].it->arg == -1,
+           "...their squares are the quick slot's save and load");
+        ck(!strcmp(m.row[sv].value, "empty") && m.row[sv].quick && !m.row[ld].quick && m.row[ld].enabled,
+           "...the quick slot's time shown, the Load square dimmed with no quick save (the row itself is not)");
+        /* keys / pad: Enter opens the page, Right goes onto the square, Enter there runs it, Left comes back */
+        m.cur[0] = sv - 1; menu_nav(&m, &FH, MN_DOWN);
+        ck(menu_cursor(&m) == sv && !m.sub, "Down onto the Save row focuses its main part");
+        ck(menu_nav(&m, &FH, MN_RIGHT) == MR_MOVED && m.sub && menu_page(&m) == MP_MAIN, "Right moves the focus onto the square");
+        ck(menu_nav(&m, &FH, MN_RIGHT) == MR_NONE && m.sub, "...and no further");
+        ck(menu_nav(&m, &FH, MN_LEFT) == MR_MOVED && !m.sub && menu_page(&m) == MP_MAIN, "Left comes back to the row");
+        menu_nav(&m, &FH, MN_RIGHT);
+        ck(menu_nav(&m, &FH, MN_DOWN) == MR_MOVED && menu_cursor(&m) == ld && !m.sub, "Down leaves the square for the next row's main part");
+        ck(menu_nav(&m, &FH, MN_RIGHT) == MR_PAGE && menu_page(&m) == MP_LOAD, "Right on Load with no quick save opens the page (as a submenu)");
+        menu_nav(&m, &FH, MN_BACK);
+        ck(menu_cursor(&m) == ld && !m.sub, "...Back returns to the row");
+        m.cur[0] = sv; menu_refresh(&m, &FH);
+        ck(menu_nav(&m, &FH, MN_OK) == MR_PAGE && menu_page(&m) == MP_SAVE, "Enter on the row opens the Save state page");
+        menu_nav(&m, &FH, MN_BACK);
+        fh.saved = 0; fh.acts = 0;
+        menu_nav(&m, &FH, MN_RIGHT);
+        ck(menu_nav(&m, &FH, MN_OK) == MR_CLOSE && fh.saved == -1 && fh.acts == 1 && !m.open, "Enter on the square quick-saves and resumes");
+        menu_open(&m, &FH);
+        ck(menu_quick(&m, &FH, ld) == MR_NONE && fh.load_slot == 0 && m.open, "a dim Load square does nothing");
+        /* the layout: the square at the row's right end, the rest the row */
+        MenuLayout L;
+        int ww = lay ? 1080 : 1280, wh = lay ? 2400 : 800;
+        for (int o = 0; o < 2; o++) {
+            int w = o ? wh : ww, h = o ? ww : wh, x, y, rw, rh, qx, qy, qw, qh, part;
+            m.cur[0] = sv; m.sub = 0;
+            menu_layout(&L, &m, w, h, lay ? MENU_LAYOUT_MOBILE : MENU_LAYOUT_DESKTOP, 0);
+            ck(menu_row_rect(&L, sv, &x, &y, &rw, &rh) && menu_quick_rect(&L, sv, &qx, &qy, &qw, &qh), "the Save row and its square are in view");
+            ck(qw == rh && qh == rh && qx + qw == x + rw && qy == y && qw * 4 < rw, "...a square at the row's right end, under a quarter of it");
+            ck(menu_hit(&L, &m, qx + qw / 2, qy + qh / 2, &part) == sv && part == MH_QUICK, "...the square's middle hits MH_QUICK");
+            ck(menu_hit(&L, &m, qx + qw - 1, qy, &part) == sv && part == MH_QUICK, "...its corner too");
+            ck(menu_hit(&L, &m, x + rw * 70 / 100, y + rh / 2, &part) == sv && part == MH_ROW, "...70% along the row is still the row");
+            ck(menu_hit(&L, &m, qx - L.quick_gap - 1, y + rh / 2, &part) == sv && part == MH_ROW, "...and so is just left of the square");
+        }
+        /* pointer: hover the square, tap the row */
+        ck(menu_focus_sub(&m, sv, 1) == MR_MOVED && m.sub && menu_cursor(&m) == sv, "hovering the square focuses it");
+        ck(menu_focus_sub(&m, ld, 1) == MR_MOVED && !m.sub && menu_cursor(&m) == ld, "...not a dim one (the row instead)");
+        ck(menu_activate(&m, &FH, sv) == MR_PAGE && menu_page(&m) == MP_SAVE && !m.sub, "a tap on the row opens the page");
+        menu_nav(&m, &FH, MN_BACK);
+        /* a quick save made: the Load square lights up, shows its time and loads */
+        fh.qsaved = 1; menu_refresh(&m, &FH);
+        ck(m.row[ld].quick && !strcmp(m.row[ld].value, "29 Nov 10:00") && !strcmp(m.row[sv].value, "29 Nov 10:00"), "with a quick save both rows show its time, Load's square lit");
+        m.cur[0] = ld; m.sub = 0;
+        ck(menu_nav(&m, &FH, MN_RIGHT) == MR_MOVED && m.sub && menu_page(&m) == MP_MAIN, "...Right on Load now goes onto its square");
+        fh.load_slot = 0;
+        ck(menu_nav(&m, &FH, MN_OK) == MR_CLOSE && fh.load_slot == -1 && !m.open, "...Enter there quick-loads and resumes");
+        menu_open(&m, &FH); m.cur[0] = ld; m.sub = 1;
+        fh.qsaved = 0; menu_refresh(&m, &FH);
+        ck(!m.sub, "the focus leaves a square that goes dim");
+        menu_open(&m, &FH);
+        ck(menu_quick(&m, &FH, ld) == MR_NONE, "...and a tap on it does nothing");
+        menu_close(&m);
+    }
 }
 
 static void t_menu(void)
@@ -521,7 +591,7 @@ static void t_menu(void)
     {
         int rg = row_of(&m, "Restore game");
         ck(rg == row_of(&m, "Load state") + 1 && m.row[rg].enabled, "the main page has Restore game after Load state (desktop)");
-        ck(row_of(&m, "Quick save") < 0 && row_of(&m, "Quick load") < 0, "no quick save / load rows on the desktop's main page (Ctrl+. / Ctrl+\\)");
+        ck(row_of(&m, "Quick save") < 0 && row_of(&m, "Quick load") < 0, "no quick save / load rows on the desktop's main page (the split rows' squares, #160)");
         ck(menu_activate(&m, &FH, rg) == MR_CLOSE && fh.restored == 1 && !m.open, "Restore game asks the host and closes the menu");
     }
     /* Quit: a confirm page whose first row keeps playing */
@@ -536,10 +606,19 @@ static void t_menu(void)
     menu_init(&mm, MENU_SHOW_MOBILE);
     menu_open(&mm, &FH);
     goto_row(&mm, "Controls"); menu_nav(&mm, &FH, MN_OK);
-    ck(row_of(&mm, "Touch controls") == 0 && row_of(&mm, "Size") == 1 && row_of(&mm, "Height") == 2 && row_of(&mm, "Opacity") == 3 &&
-       row_of(&mm, "Vibrate on press") == 4 && row_of(&mm, "Speed buttons") == 5 && mm.nrows == 7,
-       "mobile Controls: mode, size, height (#157), opacity, vibrate, speed buttons (#154), Back");
-    ck(mm.row[5].v == 0 && menu_activate(&mm, &FH, 5) == MR_CHANGED && fh.strip == 1, "Speed buttons: off, a toggle through the host");
+    ck(row_of(&mm, "Touch controls") == 0 && row_of(&mm, "Size") == 1 && row_of(&mm, "Height") == 2 && row_of(&mm, "Buttons row") == 3 &&
+       row_of(&mm, "Opacity") == 4 && row_of(&mm, "Vibrate on press") == 5 && row_of(&mm, "Speed buttons") == 6 && mm.nrows == 8,
+       "mobile Controls: mode, size, height (#157), buttons row (#160), opacity, vibrate, speed buttons (#154), Back");
+    ck(mm.row[6].v == 0 && menu_activate(&mm, &FH, 6) == MR_CHANGED && fh.strip == 1, "Speed buttons: off, a toggle through the host");
+    /* #160: the pill row's place, a two-value choice (Top / Bottom) through the host, Top first */
+    {
+        int br = goto_row(&mm, "Buttons row");
+        ck(mm.row[br].it->kind == MK_CHOICE && mm.row[br].it->id == MI_TOUCH_PILLS && mm.row[br].v == 0, "Buttons row: a choice, Top (0) to start");
+        ck(menu_nav(&mm, &FH, MN_RIGHT) == MR_CHANGED && fh.tpills == 1, "...Right makes it Bottom through the host");
+        ck(menu_nav(&mm, &FH, MN_RIGHT) == MR_CHANGED && fh.tpills == 0, "...and wraps back to Top");
+        ck(menu_nav(&mm, &FH, MN_OK) == MR_CHANGED && fh.tpills == 1, "...Enter steps it too");
+        fh.tpills = 0;
+    }
     fh.theight = 2; menu_refresh(&mm, &FH); goto_row(&mm, "Height");
     ck(menu_nav(&mm, &FH, MN_RIGHT) == MR_CHANGED && fh.theight == 3, "Height: Right raises it a step, through the host");
     fh.theight = 4; menu_refresh(&mm, &FH);
@@ -551,12 +630,13 @@ static void t_menu(void)
     ck(row_of(&mm, "Split step") >= 0, "the Split step row on a phone too (the gear menu, #143)");
     mm.show |= MENU_SHOW_MODERN; menu_nav(&mm, &FH, MN_BACK);
     ck(row_of(&mm, "Speed") == 1, "Modern UI on a phone: Speed on the main page too");
-    /* #154: the touch SAVE / LOAD pills' replacement: quick save and load on the phone's main page */
+    /* #154 / #160: quick save and load on the phone's main page, now the squares of the Save / Load state rows */
     {
-        int qs = row_of(&mm, "Quick save"), ql = row_of(&mm, "Quick load");
-        ck(qs == row_of(&mm, "Load state") + 1 && ql == qs + 1 && row_of(&mm, "Restore game") == ql + 1, "phone main page: Quick save, Quick load, Restore game after Load state");
+        int ss = row_of(&mm, "Save state"), ls = row_of(&mm, "Load state");
+        ck(row_of(&mm, "Quick save") < 0 && row_of(&mm, "Quick load") < 0 && ls == ss + 1 && row_of(&mm, "Restore game") == ls + 1,
+           "phone main page: no Quick save / Quick load rows, Restore game right after Load state");
         fh.saved = 0;
-        ck(menu_activate(&mm, &FH, qs) == MR_CLOSE && fh.saved == -1, "Quick save saves to the quick slot and resumes");
+        ck(menu_quick(&mm, &FH, ss) == MR_CLOSE && fh.saved == -1, "the Save state row's square saves to the quick slot and resumes");
         menu_open(&mm, &FH); mm.show |= MENU_SHOW_MODERN; menu_refresh(&mm, &FH);
     }
     mm.show &= ~MENU_SHOW_MODERN; menu_refresh(&mm, &FH); goto_row(&mm, "Display"); menu_nav(&mm, &FH, MN_OK);
@@ -664,6 +744,14 @@ static void t_menu(void)
     c.touch_height = 4; config_render(&c, buf, sizeof buf);
     ck(strstr(buf, "touch.height=highest\n") != NULL, "touch.height is written back by name");
     { Config z; config_init(&z); config_parse(&z, "touch.height=low\n"); ck(z.touch_height == 1, "...and read again"); }
+    /* #160: touch.pills, top or bottom, unset (top) and unwritten until set */
+    ck(c.touch_pills == -1 && !strstr(buf, "touch.pills"), "touch.pills starts unset and is not written");
+    ck(config_set(&c, "touch.pills", "bottom") == 1 && c.touch_pills == 1, "touch.pills=bottom");
+    ck(config_set(&c, "touch.pills", "middle") == 0 && config_set(&c, "touch.pills", "1") == 0 && c.touch_pills == 1, "...refuses anything but top / bottom");
+    config_render(&c, buf, sizeof buf);
+    ck(strstr(buf, "touch.pills=bottom\n") != NULL, "touch.pills is written back by name");
+    ck(config_set(&c, "touch.pills", "top") == 1 && c.touch_pills == 0, "touch.pills=top");
+    { Config z; config_init(&z); config_parse(&z, "touch.pills=bottom\n"); ck(z.touch_pills == 1, "...and read again"); }
 }
 
 int main(void)
@@ -679,6 +767,7 @@ int main(void)
     t_autoatk();   printf("ok\n");
     t_ctl_jump();  printf("ok\n");
     t_menu();      printf("ok\n");
+    t_menu_split(); printf("ok\n");
     printf("%d checks, %d failures\n", checks, failures);
     return failures != 0;
 }

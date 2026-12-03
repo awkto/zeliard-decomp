@@ -14,10 +14,10 @@
 static const MenuItem p_main[] = {
     { MK_ACTION,  MI_RESUME,    0, "Resume",        0,           0, 0, 0, 0, "Esc", NULL },
     { MK_SLIDER,  MI_SPEED,     0, "Speed",         0,           0, 9, 1, U, "F9", NULL },   /* Modern UI (#145): one step from the game, left / right live */
-    { MK_SUBMENU, MI_NONE,      0, "Save state",    MP_SAVE,     0, 0, 0, 0, "Ctrl+1-9", NULL },
-    { MK_SUBMENU, MI_NONE,      0, "Load state",    MP_LOAD,     0, 0, 0, 0, "Alt+1-9", NULL },
-    { MK_ACTION,  MI_SAVE_SLOT, -1, "Quick save",   0,           0, 0, 0, M, NULL, NULL },   /* #154: the touch SAVE / LOAD pills moved here */
-    { MK_ACTION,  MI_LOAD_SLOT, -1, "Quick load",   0,           0, 0, 0, M, NULL, NULL },
+    /* #160: one row each, the page on most of it and the quick save / load (#154's rows, the touch SAVE / LOAD
+     * pills before that) in a square at its right end; every layout */
+    { MK_SPLIT,   MI_SAVE_SLOT, -1, "Save state",   MP_SAVE,     0, 0, 0, 0, "Ctrl+1-9", NULL },
+    { MK_SPLIT,   MI_LOAD_SLOT, -1, "Load state",   MP_LOAD,     0, 0, 0, 0, "Alt+1-9", NULL },
     { MK_ACTION,  MI_RESTORE,   0, "Restore game",  0,           0, 0, 0, 0, "F7", NULL },   /* #154: the original's F7, keyboard-free */
     { MK_SUBMENU, MI_NONE,      0, "Display",       MP_DISPLAY,  0, 0, 0, 0, NULL, NULL },
     { MK_SUBMENU, MI_NONE,      0, "Audio",         MP_AUDIO,    0, 0, 0, 0, NULL, NULL },
@@ -95,6 +95,7 @@ static const MenuItem p_controls[] = {
     { MK_CHOICE,   MI_TOUCH_MODE,    0, "Touch controls",     0, 0,  2,  1, M, NULL, NULL },
     { MK_SLIDER,   MI_TOUCH_SIZE,    0, "Size",               0, 50, 200, 10, M, NULL, NULL },
     { MK_SLIDER,   MI_TOUCH_HEIGHT,  0, "Height",             0, 0,  4,  1, M, NULL, NULL },   /* #157: Lowest .. Highest */
+    { MK_CHOICE,   MI_TOUCH_PILLS,   0, "Buttons row",        0, 0,  1,  1, M, NULL, NULL },   /* #160: Top / Bottom */
     { MK_SLIDER,   MI_TOUCH_OPACITY, 0, "Opacity",            0, 10, 100, 10, M, NULL, NULL },
     { MK_TOGGLE,   MI_TOUCH_HAPTICS, 0, "Vibrate on press",   0, 0,  1,  1, M, NULL, NULL },
     { MK_TOGGLE,   MI_SPEED_STRIP,   0, "Speed buttons",      0, 0,  1,  1, M, NULL, NULL },   /* #154: the - SPEED + strip (Modern UI) */
@@ -184,7 +185,7 @@ static void value_text(const MenuHost *h, const MenuItem *it, char *out, size_t 
         }
         break;
     }
-    case MK_ACTION:
+    case MK_ACTION: case MK_SPLIT:
         if (h && h->value_text) h->value_text(h->ctx, it->id, it->arg, 0, out, n);   /* a slot's "empty" / time */
         break;
     case MK_INFO:
@@ -220,7 +221,9 @@ void menu_refresh(Menu *m, const MenuHost *h)
         snprintf(r->label, sizeof r->label, "%s", it[i].label);
         if (it[i].kind == MK_TOGGLE || it[i].kind == MK_CHOICE || it[i].kind == MK_SLIDER) r->v = get(h, &it[i]);
         value_text(h, &it[i], r->value, sizeof r->value);
-        r->enabled = !(h && h->enabled) || it[i].kind == MK_BACK || it[i].kind == MK_SUBMENU || h->enabled(h->ctx, it[i].id, it[i].arg);
+        r->enabled = !(h && h->enabled) || it[i].kind == MK_BACK || it[i].kind == MK_SUBMENU || it[i].kind == MK_SPLIT ||
+                     h->enabled(h->ctx, it[i].id, it[i].arg);
+        if (it[i].kind == MK_SPLIT) r->quick = !(h && h->enabled) || h->enabled(h->ctx, it[i].id, it[i].arg);   /* the square */
         r->focusable = 1;
     }
     int *c = &m->cur[m->depth];
@@ -232,6 +235,14 @@ void menu_refresh(Menu *m, const MenuHost *h)
             if (focusable(&m->row[j])) { *c = j; break; }
         }
     }
+    if (*c >= m->nrows || m->row[*c].it->kind != MK_SPLIT || !m->row[*c].quick) m->sub = 0;   /* #160: the square went dim */
+}
+
+/* #160: is the focus on the cursor row's quick square? */
+static int on_quick(const Menu *m)
+{
+    int c = m->cur[m->depth];
+    return m->sub && c >= 0 && c < m->nrows && m->row[c].it->kind == MK_SPLIT && m->row[c].quick;
 }
 
 /* the row a page opens on: the first one that does something (not a line of text) */
@@ -255,6 +266,7 @@ static void enter_page(Menu *m, const MenuHost *h, int page)
     m->page[m->depth] = page;
     m->cur[m->depth] = 0;
     m->top[m->depth] = 0;
+    m->sub = 0;
     menu_refresh(m, h);
     m->cur[m->depth] = first_row(m);
 }
@@ -280,6 +292,7 @@ static int back(Menu *m, const MenuHost *h)
 {
     if (m->depth == 0) { menu_close(m); return MR_CLOSE; }
     m->depth--;
+    m->sub = 0;
     menu_refresh(m, h);
     return MR_PAGE;
 }
@@ -318,6 +331,7 @@ static int ok(Menu *m, const MenuHost *h, int i)
         if (h && h->act && h->act(h->ctx, it->id, it->arg)) { menu_close(m); return MR_CLOSE; }
         menu_refresh(m, h);
         return MR_CHANGED;
+    case MK_SPLIT:                                                /* #160: the row's main part opens its page */
     case MK_SUBMENU:
         if (m->depth + 1 >= MENU_DEPTH) return MR_NONE;
         m->depth++;
@@ -344,9 +358,20 @@ static int jump_head(Menu *m, int dir)
     return MR_NONE;
 }
 
+/* #160: a split row's square: the host's action, closing the menu when it asks (as an MK_ACTION row) */
+static int quick(Menu *m, const MenuHost *h, int i)
+{
+    const MenuRow *r = &m->row[i];
+    if (r->it->kind != MK_SPLIT || !r->quick) return MR_NONE;
+    if (h && h->act && h->act(h->ctx, r->it->id, r->it->arg)) { menu_close(m); return MR_CLOSE; }
+    menu_refresh(m, h);
+    return MR_CHANGED;
+}
+
 static int move(Menu *m, int dir)
 {
     int c = m->cur[m->depth];
+    m->sub = 0;                                               /* #160: a row is entered on its main part */
     for (int i = 1; i <= m->nrows; i++) {
         int j = c + dir * i;
         if (j < 0 || j >= m->nrows) return MR_NONE;           /* no wrap: the ends are a wall, scrolling stays readable */
@@ -368,6 +393,14 @@ int menu_nav(Menu *m, const MenuHost *h, int nav)
     case MN_LEFT: case MN_RIGHT: {
         if (c >= m->nrows) return MR_NONE;
         const MenuItem *it = m->row[c].it;
+        if (it->kind == MK_SPLIT) {                       /* #160: Right onto the square, Left back off it */
+            if (nav == MN_RIGHT) {
+                if (on_quick(m)) return MR_NONE;
+                if (m->row[c].quick) { m->sub = 1; return MR_MOVED; }
+                return ok(m, h, c);                       /* no quick save to load: Right opens the page, as a submenu's */
+            }
+            if (on_quick(m)) { m->sub = 0; return MR_MOVED; }
+        }
         if (it->kind == MK_TOGGLE || it->kind == MK_CHOICE || it->kind == MK_SLIDER) return change(m, h, c, nav == MN_LEFT ? -1 : +1);
         if (nav == MN_RIGHT && it->kind == MK_SUBMENU) return ok(m, h, c);
         if (it->kind == MK_INFOLIST) {                    /* a headed list: from heading to heading */
@@ -377,23 +410,35 @@ int menu_nav(Menu *m, const MenuHost *h, int nav)
         if (nav == MN_LEFT && m->depth > 0) return back(m, h);
         return MR_NONE;
     }
-    case MN_OK:   return c < m->nrows ? ok(m, h, c) : MR_NONE;
+    case MN_OK:   return c >= m->nrows ? MR_NONE : on_quick(m) ? quick(m, h, c) : ok(m, h, c);
     case MN_BACK: return back(m, h);
     default:      return MR_NONE;
     }
 }
 
-int menu_focus(Menu *m, int i)
+int menu_focus(Menu *m, int i) { return menu_focus_sub(m, i, 0); }
+int menu_focus_sub(Menu *m, int i, int sub)
 {
-    if (i < 0 || i >= m->nrows || !focusable(&m->row[i]) || m->cur[m->depth] == i) return MR_NONE;
+    if (i < 0 || i >= m->nrows || !focusable(&m->row[i])) return MR_NONE;
+    sub = sub && m->row[i].it->kind == MK_SPLIT && m->row[i].quick;
+    if (m->cur[m->depth] == i && m->sub == sub) return MR_NONE;
     m->cur[m->depth] = i;
+    m->sub = sub;
     return MR_MOVED;
 }
 int menu_activate(Menu *m, const MenuHost *h, int i)
 {
     if (i < 0 || i >= m->nrows || !focusable(&m->row[i])) return MR_NONE;
     m->cur[m->depth] = i;
+    m->sub = 0;
     return ok(m, h, i);
+}
+int menu_quick(Menu *m, const MenuHost *h, int i)
+{
+    if (i < 0 || i >= m->nrows || !focusable(&m->row[i]) || m->row[i].it->kind != MK_SPLIT || !m->row[i].quick) return MR_NONE;
+    m->cur[m->depth] = i;
+    m->sub = 1;
+    return quick(m, h, i);
 }
 int menu_step(Menu *m, const MenuHost *h, int i, int dir)
 {
@@ -441,6 +486,8 @@ void menu_layout(MenuLayout *L, Menu *m, int w, int h, int layout, int keep_top)
         L->row_w = L->pw - 2 * pad;
         L->arrow_w = L->row_h * 3 / 4;
         L->value_w = L->row_w * 54 / 100;
+        L->quick_w = L->row_h;                          /* #160: a thumb-sized square */
+        L->quick_gap = L->row_h / 6;
         int avail = h - 2 * margin;
         int want = L->title_h + n * (L->row_h + L->row_gap) + L->footer_h;
         L->ph = want < avail ? want : avail;
@@ -468,6 +515,8 @@ void menu_layout(MenuLayout *L, Menu *m, int w, int h, int layout, int keep_top)
         L->row_w = L->pw - 2 * pad;
         L->arrow_w = 10 * s;
         L->value_w = L->row_w * 44 / 100;
+        L->quick_w = L->row_h;                          /* #160: the square */
+        L->quick_gap = 2 * s;
         int avail = h - 8 * s;
         int want = L->title_h + n * (L->row_h + L->row_gap) + L->footer_h + 4 * s;
         L->ph = want < avail ? want : avail;
@@ -506,6 +555,14 @@ int menu_row_rect(const MenuLayout *L, int i, int *x, int *y, int *w, int *h)
     return 1;
 }
 
+int menu_quick_rect(const MenuLayout *L, int i, int *x, int *y, int *w, int *h)
+{
+    int rx, ry, rw, rh;
+    if (!menu_row_rect(L, i, &rx, &ry, &rw, &rh)) return 0;
+    *x = rx + rw - L->quick_w; *y = ry; *w = L->quick_w; *h = rh;
+    return 1;
+}
+
 void menu_track(const MenuLayout *L, int i, int *x0, int *x1, int *y)
 {
     int rx, ry, rw, rh;
@@ -540,6 +597,7 @@ int menu_hit(const MenuLayout *L, const Menu *m, int x, int y, int *part)
         if (x < rx || x >= rx + rw || y < ry - L->row_gap / 2 || y >= ry + rh + (L->row_gap + 1) / 2) continue;
         *part = MH_ROW;
         int k = m->row[i].it->kind;
+        if (k == MK_SPLIT && x >= rx + rw - L->quick_w) *part = MH_QUICK;   /* #160: the square (the gap before it is the row's) */
         if (k == MK_CHOICE || k == MK_SLIDER) {
             int vx = rx + rw - L->value_w;
             if (x >= vx && x < vx + L->arrow_w + L->arrow_w / 3) *part = MH_LEFT;

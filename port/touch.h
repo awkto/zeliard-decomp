@@ -75,6 +75,7 @@ typedef struct {
     int panel_y;                         /* ...which starts here */
     int unit;                            /* the size everything is a multiple of */
     int height;                          /* #157 TOUCH_HEIGHT_*: how high the stick and the buttons sit */
+    int pills;                           /* #160 TOUCH_PILLS_*: the modern pill row at the top of the controls or the bottom */
     int stick_cx, stick_cy, stick_r;     /* the joystick base; its hit zone is larger */
     TouchCtl c[TC_COUNT];
 } TouchLayout;
@@ -91,6 +92,14 @@ typedef struct {
  * (no room beside it) the setting does nothing. */
 enum { TOUCH_HEIGHT_LOWEST = 0, TOUCH_HEIGHT_LOW, TOUCH_HEIGHT_MIDDLE, TOUCH_HEIGHT_HIGH, TOUCH_HEIGHT_HIGHEST, TOUCH_HEIGHT_LEVELS };
 #define TOUCH_HEIGHT_DEF TOUCH_HEIGHT_MIDDLE
+/* #160 touch.pills: where the modern look's pill row (gear, START, MAP, ZOOM, FF) sits.  Top (the default)
+ * is #154's place: portrait right under the picture, landscape at the top of the two columns.  Bottom:
+ * portrait at the foot of the screen, clear of the gesture bar (the strip stays under the picture, the
+ * stick and the diamond re-flow between the two, Lowest just above the pills); landscape at the foot of
+ * each column (gear + START under the stick, MAP ZOOM FF under the diamond), the stick, the diamond and
+ * the strip's grid moved up by the row.  The classic look keeps its own rows (its portrait pills are at
+ * the bottom already), and over the picture (no room beside it) the setting does nothing. */
+enum { TOUCH_PILLS_TOP = 0, TOUCH_PILLS_BOTTOM };
 
 /* Lay the controls out for a w x h window.  `size_pct` scales every control
  * (100 = default), clamped to the allowed range. */
@@ -106,6 +115,8 @@ void touch_layout_in(TouchLayout *L, int w, int h, int size_pct, int cx, int cy,
 void touch_layout_style(TouchLayout *L, int w, int h, int size_pct, int cx, int cy, int cw, int ch, int style);
 /* The same at a height (TOUCH_HEIGHT_*, #157); touch_layout_style is TOUCH_HEIGHT_DEF. */
 void touch_layout_full(TouchLayout *L, int w, int h, int size_pct, int cx, int cy, int cw, int ch, int style, int height);
+/* The same with the pill row's place (TOUCH_PILLS_*, #160); touch_layout_full is TOUCH_PILLS_TOP. */
+void touch_layout_pills(TouchLayout *L, int w, int h, int size_pct, int cx, int cy, int cw, int ch, int style, int height, int pills);
 /* Is control `id` part of this look (TST_MODERN drops ESC, SAVE, LOAD)? */
 int  touch_ctl_in_style(int style, int id);
 /* A window pixel -> the fw x fh game frame under the picture; 0 when it is outside. */
@@ -159,6 +170,7 @@ typedef struct {
     int         visible;                 /* shown (and listening) right now */
     int         size, opacity;           /* percent */
     int         height;                  /* #157 TOUCH_HEIGHT_* */
+    int         pills;                   /* #160 TOUCH_PILLS_* */
     int         dialog;                  /* a dialog (F7 restore) owns the screen: relabelled buttons */
     unsigned    presses;                 /* fingers that came down on a control, ever (the host's haptic tick) */
     int         zoom_lit;                /* the Z key shows the zoom is on (drawing only) */
@@ -199,6 +211,10 @@ void touch_set_opacity(Touch *t, int opacity_pct);
 void touch_set_height(Touch *t, int level);
 const char *touch_height_name(int level);
 int  touch_height_by_name(const char *s);
+/* #160: the pill row's place (TOUCH_PILLS_*), re-laid out at once; touch.pills's names, "top" / "bottom" (-1 unknown) */
+void touch_set_pills(Touch *t, int where);
+const char *touch_pills_name(int where);
+int  touch_pills_by_name(const char *s);
 void touch_release(Touch *t);
 /* Dialog mode: Esc/Items/Sword/Magic read CANCEL/OK/PICK/DEL. */
 void touch_set_dialog(Touch *t, int on);

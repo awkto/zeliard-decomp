@@ -74,6 +74,26 @@ static void tri(SDL_Renderer *r, int cx, int cy, int hh, int dir)
     }
 }
 
+/* #160: a lightning bolt (the quick save / load square), centred on (cx, cy), half-height hh: a
+ * six-point outline filled a scanline at a time (even-odd) */
+static void bolt(SDL_Renderer *r, int cx, int cy, int hh)
+{
+    static const int P[6][2] = { { 36, -100 }, { -60, 18 }, { -8, 18 }, { -36, 100 }, { 60, -18 }, { 8, -18 } };
+    for (int y = -hh; y <= hh; y++) {
+        int xs[6], n = 0;
+        long yy = (long)y * 100 * 2 + 100;                       /* the scanline's middle, in hundredths of hh, doubled */
+        for (int k = 0; k < 6; k++) {
+            const int *a = P[k], *b = P[(k + 1) % 6];
+            long ay = (long)a[1] * hh * 2, by = (long)b[1] * hh * 2;
+            if ((ay <= yy) == (by <= yy)) continue;
+            long ax = (long)a[0] * hh, bx = (long)b[0] * hh;      /* x in hundredths */
+            xs[n++] = (int)((ax + (bx - ax) * (yy - ay) / (by - ay)) / 100);
+        }
+        for (int i = 1; i < n; i++) for (int j = i; j > 0 && xs[j - 1] > xs[j]; j--) { int t = xs[j]; xs[j] = xs[j - 1]; xs[j - 1] = t; }
+        for (int i = 0; i + 1 < n; i += 2) fill(r, cx + xs[i], cy + y, xs[i + 1] - xs[i] + 1, 1);
+    }
+}
+
 /* ------------------------------------------------------------------ text */
 static int font_ready(MenuUI *u, SDL_Renderer *ren)
 {
@@ -123,6 +143,8 @@ static int text(MenuUI *u, SDL_Renderer *ren, const char *s, int x, int y, int s
 static int tw(const char *s, int sc) { return menufont_text_width(s, sc); }
 /* the scale a value is drawn at: the row's, one step smaller when that does not fit (a long name) */
 static int fit(const char *s, int sc, int w) { return sc > 1 && tw(s, sc) > w ? sc - 1 : sc; }
+/* the largest scale <= sc at which s fits w (down to 1) */
+static int fit_all(const char *s, int sc, int w) { while (sc > 1 && tw(s, sc) > w) sc--; return sc; }
 /* the y that centres a line of scale sc in a band [y, y+h) (on the cap height, not the cell) */
 static int mid(int y, int h, int sc) { return y + (h - (MENUFONT_ASCENT + 1) * sc) / 2 - sc; }
 
@@ -160,6 +182,58 @@ static void arrows(MenuUI *u, SDL_Renderer *ren, int rx, int ry, int rw, int rh,
     tri(ren, rxx, cy, hh, +1);
 }
 
+/* #160: a split row's square: a bolt, gold when the quick slot can be used, the focus a gold ring */
+static void quick_square(MenuUI *u, SDL_Renderer *ren, int i, int focus, int pressed, int bw, int rad)
+{
+    const MenuLayout *L = &u->L;
+    const MenuRow *r = &u->m.row[i];
+    int qx, qy, qw, qh;
+    if (!menu_quick_rect(L, i, &qx, &qy, &qw, &qh)) return;
+    box(ren, qx, qy, qw, qh, rad, focus ? bw * 2 + 1 : bw, focus ? GOLD : EDGE, 255, pressed ? EDGE : r->quick ? BTN : DEEP, r->quick ? 255 : 150);
+    col(ren, r->quick ? GOLD : OFF, 255);
+    bolt(ren, qx + qw / 2, qy + qh / 2, qh * 33 / 100);
+}
+
+/* #160: the row of a split row: the page's part (label, the quick slot's time, the gold arrow), then the square */
+static void draw_split(MenuUI *u, SDL_Renderer *ren, int i, int focus, int sub, int pressed)
+{
+    const MenuLayout *L = &u->L;
+    const MenuRow *r = &u->m.row[i];
+    int rx, ry, rw, rh;
+    if (!menu_row_rect(L, i, &rx, &ry, &rw, &rh)) return;
+    int sc = L->scale, mw = rw - L->quick_w - L->quick_gap, cy = ry + rh / 2;
+    int pad, aw, lw;
+    if (L->mobile) {
+        int bw = rh / 30 > 1 ? rh / 30 : 1;
+        pad = rh / 3;
+        box(ren, rx, ry, mw, rh, rh / 2, focus && !sub ? bw * 2 + 1 : bw, focus && !sub ? GOLD : EDGE, 255, pressed == MH_ROW ? EDGE : BTN, 255);
+        lw = text(u, ren, r->label, rx + pad, mid(ry, rh, sc), sc, TEXT, 255, mw - 2 * pad);
+        col(ren, GOLD, 255); tri(ren, rx + mw - pad - rh / 8, cy, rh / 7, +1);
+        aw = rh / 4;
+        quick_square(u, ren, i, focus && sub, pressed == MH_QUICK, bw, rh / 4);
+    } else {
+        pad = 6 * sc;
+        if (focus && !sub) { col(ren, BTN, 255); fill(ren, rx, ry, mw, rh); col(ren, GOLD, 255); fill(ren, rx, ry, 2 * sc, rh); }
+        if (focus && sub) { col(ren, EDGE, 255); fill(ren, rx, ry, 2 * sc, rh); }
+        lw = text(u, ren, r->label, rx + pad, mid(ry, rh, sc), sc, TEXT, 255, mw - 2 * pad);
+        if (r->it->hint) {                           /* the hotkey, where every row has it */
+            int hw = tw(r->it->hint, sc), hx = rx + rw - L->value_w - pad - hw;
+            if (hx > rx + pad + lw + 2 * MENUFONT_W * sc) text(u, ren, r->it->hint, hx, mid(ry, rh, sc), sc, DIM, 200, hw);
+        }
+        col(ren, GOLD, 255); tri(ren, rx + mw - pad, cy, 3 * sc, +1);
+        aw = 3 * sc;
+        quick_square(u, ren, i, focus && sub, 0, sc, 2 * sc);
+    }
+    /* the quick slot's time ("empty" or when), right-aligned before the arrow, smaller when it must be */
+    if (r->value[0]) {
+        int vx0 = L->mobile ? rx + pad + lw + 2 * MENUFONT_W * sc : rx + mw - L->value_w + L->quick_w;
+        int vx1 = rx + mw - pad - aw - MENUFONT_W * sc, vs = fit_all(r->value, sc, vx1 - vx0);
+        int w = tw(r->value, vs);
+        if (w > vx1 - vx0) w = vx1 - vx0;
+        if (w > 0) text(u, ren, r->value, vx1 - w, mid(ry, rh, vs), vs, r->quick ? TEAL : OFF, 255, w);
+    }
+}
+
 static void draw_row_mobile(MenuUI *u, SDL_Renderer *ren, int i, int focus, int pressed)
 {
     const MenuLayout *L = &u->L;
@@ -167,6 +241,7 @@ static void draw_row_mobile(MenuUI *u, SDL_Renderer *ren, int i, int focus, int 
     const MenuItem *it = r->it;
     int rx, ry, rw, rh;
     if (!menu_row_rect(L, i, &rx, &ry, &rw, &rh)) return;
+    if (it->kind == MK_SPLIT) { draw_split(u, ren, i, focus, u->m.sub, pressed); return; }
     int sc = L->scale, pad = rh / 3, bw = rh / 30 > 1 ? rh / 30 : 1;
     Rgb tc = r->enabled ? TEXT : OFF;
     if (it->kind == MK_INFO || it->kind == MK_INFOLIST) {
@@ -239,6 +314,7 @@ static void draw_row_desktop(MenuUI *u, SDL_Renderer *ren, int i, int focus)
     const MenuItem *it = r->it;
     int rx, ry, rw, rh;
     if (!menu_row_rect(L, i, &rx, &ry, &rw, &rh)) return;
+    if (it->kind == MK_SPLIT) { draw_split(u, ren, i, focus, u->m.sub, MH_NONE); return; }
     int sc = L->scale, pad = 6 * sc;
     Rgb tc = r->enabled ? TEXT : OFF;
     if (it->id == MI_RESUME && r->enabled) tc = GREEN;
@@ -354,14 +430,18 @@ void menu_ui_draw(MenuUI *u, const MenuHost *h, SDL_Renderer *ren)
         if (page == MP_MAIN) text(u, ren, "Zeliard", L->px + 8 * s, mid(L->py, L->title_h, s), s, DIM, 200, L->pw / 4);
         col(ren, EDGE, 255); fill(ren, L->px + 6 * s, L->list_y - s, L->pw - 12 * s, s);
         int leg = page >= MP_LEG_ITEMS && page <= MP_LEG_ENEMIES;     /* #149: the legend's pages */
+        const MenuRow *cr = cur >= 0 && cur < u->m.nrows ? &u->m.row[cur] : NULL;
+        int save = cr && cr->it->kind == MK_SPLIT && cr->it->id == MI_SAVE_SLOT;
         const char *help = page == MP_QUIT ? "Enter: choose   Esc: back   Q: quit"
                          : leg ? "Up/Down PgUp/PgDn: scroll  Left/Right: entry"
+                         : cr && cr->it->kind == MK_SPLIT && u->m.sub ? (save ? "Enter: quick save   Left: back to the row" : "Enter: quick load   Left: back to the row")
+                         : cr && cr->it->kind == MK_SPLIT && cr->quick ? (save ? "Enter: open   Right: quick save   Esc: back" : "Enter: open   Right: quick load   Esc: back")   /* #160 */
                                : "Arrows: move / change   Enter: OK   Esc: back";
         int sc = s, hw = tw(help, sc);
         text(u, ren, help, L->px + (L->pw - hw) / 2, mid(L->py + L->ph - L->footer_h, L->footer_h, sc), sc, DIM, 220, L->pw - 8 * s);
     }
     for (int i = L->top; i < u->m.nrows && i < L->top + L->nvis; i++) {
-        if (L->mobile) draw_row_mobile(u, ren, i, i == cur, u->fdown && !u->fscrolled && !u->fdrag && u->frow == i);
+        if (L->mobile) draw_row_mobile(u, ren, i, i == cur, u->fdown && !u->fscrolled && !u->fdrag && u->frow == i ? (u->fpart ? u->fpart : MH_ROW) : 0);
         else draw_row_desktop(u, ren, i, i == cur);
     }
     scrollbar(u, ren);
@@ -383,6 +463,7 @@ static int press(MenuUI *u, const MenuHost *h, int i, int part, int x)
     if (part == MH_LEFT) return menu_step(&u->m, h, i, -1);
     if (part == MH_RIGHT) return menu_step(&u->m, h, i, +1);
     if (part == MH_TRACK) return menu_set_value(&u->m, h, i, menu_track_value(&u->L, u->m.row[i].it, i, x));
+    if (part == MH_QUICK) return menu_quick(&u->m, h, i);          /* #160: the split row's square */
     const MenuItem *it = u->m.row[i].it;
     if (it->kind == MK_SLIDER) return menu_focus(&u->m, i);
     int r = menu_activate(&u->m, h, i);
@@ -440,7 +521,7 @@ int menu_ui_event(MenuUI *u, const MenuHost *h, const SDL_Event *e, SDL_Window *
         to_out(win, u, &x, &y);
         if (u->mdrag) return menu_set_value(&u->m, h, u->frow, menu_track_value(&u->L, u->m.row[u->frow].it, u->frow, x));
         int i = menu_hit(&u->L, &u->m, x, y, &part);
-        if (i >= 0) { u->keep_top = 1; return menu_focus(&u->m, i); }
+        if (i >= 0) { u->keep_top = 1; return menu_focus_sub(&u->m, i, part == MH_QUICK); }
         return MR_NONE;
     }
     case SDL_MOUSEBUTTONDOWN: {

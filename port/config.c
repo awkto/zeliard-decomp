@@ -27,6 +27,7 @@ void config_init(Config *c)
     c->speed = c->modern_ui = c->modern_controls = -1;
     c->speaker = c->volume = -1;
     c->touch_size = c->touch_opacity = c->touch_haptics = c->touch_speed_strip = c->touch_height = -1;
+    c->touch_pills = -1;
     c->sync = -1;
 }
 
@@ -110,6 +111,11 @@ int config_set(Config *c, const char *key, const char *val)
             if (!strcmp(val, TOUCH_HEIGHT_NAMES[i]) || (val[0] == '0' + i && !val[1])) { c->touch_height = i; return 1; }
         return 0;
     }
+    if (!strcmp(key, "touch.pills"))    {   /* #160: the modern pill row at the top of the controls or the bottom */
+        if (!strcmp(val, "top")) { c->touch_pills = 0; return 1; }
+        if (!strcmp(val, "bottom")) { c->touch_pills = 1; return 1; }
+        return 0;
+    }
     if (!strcmp(key, "touch.speed_strip")) { int v; if (!parse_bool(val, &v)) return 0; c->touch_speed_strip = v; return 1; }   /* #154 */
     if (!strcmp(key, "orientation"))    { if (strcmp(val, "portrait") && strcmp(val, "landscape")) return 0; copy_str(c->orientation, sizeof c->orientation, val); return 1; }
     if (!strcmp(key, "sync"))           { int v; if (!parse_bool(val, &v)) return 0; c->sync = v; return 1; }
@@ -179,6 +185,7 @@ void config_render(const Config *c, char *out, size_t n)
     if (c->touch_opacity >= 0) EMIT("touch.opacity=%d\n", c->touch_opacity);
     if (c->touch_haptics >= 0) EMIT("touch.haptics=%d\n", c->touch_haptics);
     if (c->touch_height >= 0 && c->touch_height < 5) EMIT("touch.height=%s\n", TOUCH_HEIGHT_NAMES[c->touch_height]);
+    if (c->touch_pills == 0 || c->touch_pills == 1) EMIT("touch.pills=%s\n", c->touch_pills ? "bottom" : "top");
     if (c->touch_speed_strip >= 0) EMIT("touch.speed_strip=%d\n", c->touch_speed_strip);
     if (c->orientation[0])     EMIT("orientation=%s\n", c->orientation);
     if (c->sync >= 0)   EMIT("sync=%d\n", c->sync);

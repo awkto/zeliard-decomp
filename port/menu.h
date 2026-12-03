@@ -22,7 +22,16 @@
 #define ZEL_MENU_H
 #include <stddef.h>
 
-enum { MK_ACTION = 0, MK_TOGGLE, MK_CHOICE, MK_SLIDER, MK_SUBMENU, MK_BACK, MK_INFO, MK_INFOLIST };
+enum { MK_ACTION = 0, MK_TOGGLE, MK_CHOICE, MK_SLIDER, MK_SUBMENU, MK_BACK, MK_INFO, MK_INFOLIST,
+       MK_SPLIT };                      /* #160: a submenu row with a quick action in a square at its right end */
+
+/* #160 MK_SPLIT: "Save state" / "Load state" on the main page.  Most of the row opens `page` (as
+ * MK_SUBMENU); a square at the right end runs the action id / arg (the quick save / load) and shows
+ * the host's value_text for it ("empty" or the time), dimmed when the host's enabled() says no.
+ * Keys and pad: the row focused, Enter / A opens the page, Right moves the focus onto the square
+ * (Menu.sub), where Enter / A runs the action and Left comes back; Up / Down leave the row (the
+ * focus back on its main part).  When the square is disabled Right opens the page, as on any
+ * submenu row.  Pointer: menu_hit says MH_QUICK over the square; menu_quick runs it. */
 
 enum {
     MP_MAIN = 0, MP_SAVE, MP_LOAD, MP_DISPLAY, MP_AUDIO, MP_GAME, MP_CONTROLS, MP_QUIT,
@@ -40,6 +49,7 @@ enum {                                  /* what a row is bound to (the host's sw
     MI_SPEED,
     MI_TOUCH_MODE, MI_TOUCH_SIZE, MI_TOUCH_OPACITY,
     MI_TOUCH_HEIGHT,                    /* #157: the stick and buttons' height, Lowest .. Highest */
+    MI_TOUCH_PILLS,                     /* #160: the pill row at the top of the controls or the bottom */
     MI_TOUCH_HAPTICS, MI_ORIENTATION,   /* mobile (#139 step 2): vibrate on press; portrait / landscape */
     MI_SPLIT,                           /* #143: split step (a step in two pictures, scenery first) */
     MI_FIX_FEATHER,                     /* #150: the Kioku Feather goes to the last sage */
@@ -99,6 +109,7 @@ typedef struct MenuRow {
     int  v;                             /* a toggle / choice / slider: the value itself */
     int  enabled;
     int  focusable;
+    int  quick;                         /* MK_SPLIT: the square's action is enabled (host) */
 } MenuRow;
 
 typedef struct Menu {
@@ -108,6 +119,7 @@ typedef struct Menu {
     int      page[MENU_DEPTH], cur[MENU_DEPTH], top[MENU_DEPTH];
     MenuRow  row[MENU_MAX_ROWS];        /* the current page's visible rows (menu_refresh) */
     int      nrows;
+    int      sub;                       /* #160: 1 = the focus is on the cursor row's quick square (MK_SPLIT) */
 } Menu;
 
 enum { MN_UP = 1, MN_DOWN, MN_LEFT, MN_RIGHT, MN_OK, MN_BACK, MN_HOME, MN_END };
@@ -131,6 +143,10 @@ int  menu_focus(Menu *m, int i);
 int  menu_activate(Menu *m, const MenuHost *h, int i);
 int  menu_step(Menu *m, const MenuHost *h, int i, int dir);
 int  menu_set_value(Menu *m, const MenuHost *h, int i, int v);
+/* #160: run a split row's quick action (a tap on its square); MR_NONE when it is disabled.
+ * menu_focus_sub puts the cursor on row i and on its square (sub 1) or its main part (0). */
+int  menu_quick(Menu *m, const MenuHost *h, int i);
+int  menu_focus_sub(Menu *m, int i, int sub);
 
 int         menu_page(const Menu *m);
 int         menu_cursor(const Menu *m);
@@ -139,7 +155,7 @@ const MenuItem *menu_items(int page, int *n);            /* the static table (te
 
 /* ---------------------------------------------------------------- layout */
 enum { MENU_LAYOUT_DESKTOP = 0, MENU_LAYOUT_MOBILE = 1 };
-enum { MH_NONE = 0, MH_ROW, MH_LEFT, MH_RIGHT, MH_TRACK, MH_TITLE_BACK };
+enum { MH_NONE = 0, MH_ROW, MH_LEFT, MH_RIGHT, MH_TRACK, MH_TITLE_BACK, MH_QUICK };   /* MH_QUICK: a split row's square (#160) */
 
 typedef struct MenuLayout {
     int mobile;
@@ -153,6 +169,7 @@ typedef struct MenuLayout {
     int top;                            /* the first row shown */
     int arrow_w;                        /* the ◂ / ▸ buttons of a choice or slider row */
     int value_w;                        /* the value column (arrows included) */
+    int quick_w, quick_gap;             /* #160: a split row's square (quick_w x row_h) and the gap before it */
     int back_x, back_y, back_r;         /* mobile: the round back button in the title bar */
 } MenuLayout;
 
@@ -161,6 +178,8 @@ typedef struct MenuLayout {
 void menu_layout(MenuLayout *L, Menu *m, int w, int h, int layout, int keep_top);
 /* Row i's rectangle (window pixels); 0 when it is scrolled out of view. */
 int  menu_row_rect(const MenuLayout *L, int i, int *x, int *y, int *w, int *h);
+/* #160: a split row's square (window pixels); 0 when it is scrolled out of view. */
+int  menu_quick_rect(const MenuLayout *L, int i, int *x, int *y, int *w, int *h);
 /* What is under (x, y): the row (or -1) and the part (MH_*). */
 int  menu_hit(const MenuLayout *L, const Menu *m, int x, int y, int *part);
 /* A slider row's track (window pixels) and the value under x. */
