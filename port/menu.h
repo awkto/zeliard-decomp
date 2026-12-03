@@ -31,7 +31,18 @@ enum { MK_ACTION = 0, MK_TOGGLE, MK_CHOICE, MK_SLIDER, MK_SUBMENU, MK_BACK, MK_I
  * Keys and pad: the row focused, Enter / A opens the page, Right moves the focus onto the square
  * (Menu.sub), where Enter / A runs the action and Left comes back; Up / Down leave the row (the
  * focus back on its main part).  When the square is disabled Right opens the page, as on any
- * submenu row.  Pointer: menu_hit says MH_QUICK over the square; menu_quick runs it. */
+ * submenu row.  Pointer: menu_hit says MH_QUICK over the square; menu_quick runs it.
+ *
+ * #163: the two squares look nothing alike (menu_sdl.c: save is a gold arrow down into a tray on
+ * a warm square, load a teal circular restore arrow on a cool one), and a quick save that would
+ * overwrite something is guarded by a confirm step.  The host's get() for a split row's id / arg
+ * says whether its quick action destroys something (1: the quick slot holds a state the save would
+ * overwrite); then the first confirm (a tap, a click, Enter / A on the square) only ARMS it
+ * (MR_ARMED, menu_armed() true: the row says "Tap again to overwrite") and the second runs it.
+ * Anything else disarms it: another key, the focus or the page moving, the menu closing, or the
+ * front end's timer (menu_disarm, about 2 s).  Quick load has no guard: it destroys nothing on
+ * disk, it is the one-press panic button the touch QLOAD pill and the F-key already are, and
+ * now that its square is a different shape and colour it can no longer be hit for the save. */
 
 enum {
     MP_MAIN = 0, MP_SAVE, MP_LOAD, MP_DISPLAY, MP_AUDIO, MP_GAME, MP_CONTROLS, MP_QUIT,
@@ -81,8 +92,10 @@ typedef struct MenuItem {
 } MenuItem;
 
 /* The front end's side.  get/set read and write a row's value (a toggle 0/1, a
- * choice index, a slider value); act runs an action and returns 1 when the menu
- * should close (resume, save, load, map, quit).  The rest are optional. */
+ * choice index, a slider value; a split row's: its quick action overwrites something, #163);
+ * act runs an action and returns MENU_ACT_CLOSE when the menu should close and forget its
+ * place (save, load, quit), MENU_ACT_KEEP to close remembering it (the map), MENU_ACT_STAY
+ * to stay open.  The rest are optional. */
 typedef struct MenuHost {
     void *ctx;
     int  (*get)(void *ctx, int id, int arg);
@@ -121,17 +134,34 @@ typedef struct Menu {
     MenuRow  row[MENU_MAX_ROWS];        /* the current page's visible rows (menu_refresh) */
     int      nrows;
     int      sub;                       /* #160: 1 = the focus is on the cursor row's quick square (MK_SPLIT) */
+    int      armed;                     /* #163: the cursor row's square is armed: the next confirm runs it */
+    int      parked;                    /* #163: closed remembering its place (page stack, rows, scroll) */
 } Menu;
 
-enum { MN_UP = 1, MN_DOWN, MN_LEFT, MN_RIGHT, MN_OK, MN_BACK, MN_HOME, MN_END };
-enum { MR_NONE = 0, MR_MOVED, MR_CHANGED, MR_PAGE, MR_CLOSE };
+/* #163: Back (MN_BACK: the round ◂ in the title bar, Left / B on a submenu, Backspace, the right
+ * mouse button) goes up one page and closes the menu from the main page.  Close (MN_CLOSE: Esc,
+ * Android Back, the pad's Back / View, a tap or click outside the panel) closes it from any page
+ * and REMEMBERS the page stack, the focused row (its square too) and the scroll: the next
+ * menu_open reopens right there.  Two exceptions: on the Quit confirm close means "No, keep
+ * playing" (the place is forgotten: a reopen never lands on "Quit the game?"), and an action that
+ * leaves the menu forgets it too (Resume, a save, a load, Restore game: the act() result
+ * MENU_ACT_CLOSE), except the map, which keeps it (MENU_ACT_KEEP). */
+enum { MN_UP = 1, MN_DOWN, MN_LEFT, MN_RIGHT, MN_OK, MN_BACK, MN_HOME, MN_END, MN_CLOSE };
+enum { MR_NONE = 0, MR_MOVED, MR_CHANGED, MR_PAGE, MR_CLOSE, MR_ARMED };
+enum { MENU_ACT_STAY = 0, MENU_ACT_CLOSE = 1, MENU_ACT_KEEP = 2 };   /* act()'s result */
 
 void menu_init(Menu *m, unsigned show);
 /* Open on the main page with the cursor on Resume (so the old Esc-then-Enter
- * habit still resumes). */
+ * habit still resumes), or, when it was parked (#163), where it was closed. */
 void menu_open(Menu *m, const MenuHost *h);
+/* Close and forget the place (the next open is on Resume). */
 void menu_close(Menu *m);
-/* Open straight on `page`, one level under the main page (the legend's L key, #149). */
+/* #163: close and remember the place (MN_CLOSE's; the front end's Start / pause key, the L key). */
+void menu_park(Menu *m);
+/* #163: is the cursor row's square armed (the next confirm overwrites)?  menu_disarm: the timer. */
+int  menu_armed(const Menu *m);
+void menu_disarm(Menu *m);
+/* Open straight on `page`, one level under the main page (the legend's L key, #149); forgets a parked place. */
 void menu_open_page(Menu *m, const MenuHost *h, int page);
 /* Rebuild the current page's rows from the host (values, enabled state). */
 void menu_refresh(Menu *m, const MenuHost *h);
@@ -144,7 +174,8 @@ int  menu_focus(Menu *m, int i);
 int  menu_activate(Menu *m, const MenuHost *h, int i);
 int  menu_step(Menu *m, const MenuHost *h, int i, int dir);
 int  menu_set_value(Menu *m, const MenuHost *h, int i, int v);
-/* #160: run a split row's quick action (a tap on its square); MR_NONE when it is disabled.
+/* #160: run a split row's quick action (a tap on its square); MR_NONE when it is disabled,
+ * MR_ARMED when it only armed (#163: the first press of a quick save that overwrites).
  * menu_focus_sub puts the cursor on row i and on its square (sub 1) or its main part (0). */
 int  menu_quick(Menu *m, const MenuHost *h, int i);
 int  menu_focus_sub(Menu *m, int i, int sub);
@@ -156,7 +187,8 @@ const MenuItem *menu_items(int page, int *n);            /* the static table (te
 
 /* ---------------------------------------------------------------- layout */
 enum { MENU_LAYOUT_DESKTOP = 0, MENU_LAYOUT_MOBILE = 1 };
-enum { MH_NONE = 0, MH_ROW, MH_LEFT, MH_RIGHT, MH_TRACK, MH_TITLE_BACK, MH_QUICK };   /* MH_QUICK: a split row's square (#160) */
+enum { MH_NONE = 0, MH_ROW, MH_LEFT, MH_RIGHT, MH_TRACK, MH_TITLE_BACK, MH_QUICK,   /* MH_QUICK: a split row's square (#160) */
+       MH_OUTSIDE };                    /* #163: outside the panel (a tap there closes the menu, remembering) */
 
 typedef struct MenuLayout {
     int mobile;

@@ -340,7 +340,7 @@ static void t_ctl_jump(void)
 
 /* ------------------------------------------------------- the in-game menu (#139) */
 /* A fake front end: a few settings as plain ints, an action log. */
-static struct { int filter, zoom, wide, split, feather, fast, modern, mctl, strip, restored, music, speed, tsize, theight, haptics, quit, saved, load_slot, map_ok, acts, qsaved, tpills, smooth, lock; char last[32]; } fh;
+static struct { int filter, zoom, wide, split, feather, fast, modern, mctl, strip, restored, music, speed, tsize, theight, haptics, quit, saved, load_slot, map_ok, acts, qsaved, tpills, smooth, lock, mapped; char last[32]; } fh;
 static int fh_get(void *c, int id, int arg)
 {
     (void)c; (void)arg;
@@ -348,6 +348,7 @@ static int fh_get(void *c, int id, int arg)
     case MI_FILTER: return fh.filter; case MI_ZOOM: return fh.zoom; case MI_WIDE: return fh.wide; case MI_SPLIT: return fh.split; case MI_FIX_FEATHER: return fh.feather; case MI_FAST_TALK: return fh.fast;
     case MI_MODERN_UI: return fh.modern; case MI_MODERN_CTL: return fh.mctl; case MI_SPEED_STRIP: return fh.strip;
     case MI_SMOOTH: return fh.smooth; case MI_SMOOTH_LOCK: return fh.lock;
+    case MI_SAVE_SLOT: return arg == -1 && fh.qsaved;     /* #163: a quick save over a quick save overwrites */
     case MI_MUSIC: return fh.music; case MI_SPEED: return fh.speed; case MI_TOUCH_SIZE: return fh.tsize; case MI_TOUCH_HEIGHT: return fh.theight; case MI_TOUCH_PILLS: return fh.tpills; case MI_TOUCH_HAPTICS: return fh.haptics;
     default: return 0;
     }
@@ -370,6 +371,7 @@ static int fh_act(void *c, int id, int arg)
     if (id == MI_SAVE_SLOT) { fh.saved = arg; return 1; }
     if (id == MI_LOAD_SLOT) { fh.load_slot = arg; return 1; }
     if (id == MI_RESTORE) { fh.restored = 1; return 1; }
+    if (id == MI_MAP) { fh.mapped++; return MENU_ACT_KEEP; }   /* #163: the map keeps the menu's place */
     return 0;
 }
 static int fh_count(void *c, int id) { (void)c; return id == MI_ZOOM ? (fh.wide ? 4 : 2) : id == MI_FILTER ? 7 : 0; }
@@ -399,6 +401,167 @@ static int goto_row(Menu *m, const char *label)
     int i = row_of(m, label);
     if (i >= 0) m->cur[m->depth] = i;
     return i;
+}
+
+/* #163: closing remembers the page, the row (its square) and the scroll; actions that leave forget it */
+static void t_menu_remember(void)
+{
+    printf("menu remembers  ");
+    memset(&fh, 0, sizeof fh);
+    fh.speed = 5; fh.tsize = 100; fh.music = 1;
+    Menu m;
+    menu_init(&m, MENU_SHOW_DESKTOP);
+    menu_open(&m, &FH);
+    goto_row(&m, "Display"); menu_nav(&m, &FH, MN_OK);
+    int f = goto_row(&m, "Filter");
+    ck(menu_nav(&m, &FH, MN_CLOSE) == MR_CLOSE && !m.open && m.parked, "Close (Esc / Back) on a submenu closes the menu, parked");
+    menu_open(&m, &FH);
+    ck(m.open && !m.parked && m.depth == 1 && menu_page(&m) == MP_DISPLAY && menu_cursor(&m) == f, "...the next open is on that page and row");
+    ck(menu_nav(&m, &FH, MN_BACK) == MR_PAGE && menu_page(&m) == MP_MAIN && !strcmp(m.row[menu_cursor(&m)].label, "Display"),
+       "...Back still goes up, to the row it came from (the stack is kept)");
+    ck(menu_nav(&m, &FH, MN_CLOSE) == MR_CLOSE && !m.open, "Close on the main page closes it");
+    menu_open(&m, &FH);
+    ck(menu_page(&m) == MP_MAIN && !strcmp(m.row[menu_cursor(&m)].label, "Display"), "...and reopens on the same main-page row");
+    ck(menu_nav(&m, &FH, MN_BACK) == MR_CLOSE && !m.open && m.parked, "Back on the main page closes it, remembering too");
+    menu_open(&m, &FH);
+    ck(!strcmp(m.row[menu_cursor(&m)].label, "Display"), "...on the same row");
+    /* the square's focus is part of the place, the arm is not */
+    fh.qsaved = 1; menu_refresh(&m, &FH);
+    int sv = goto_row(&m, "Save state");
+    menu_nav(&m, &FH, MN_RIGHT);
+    ck(menu_nav(&m, &FH, MN_OK) == MR_ARMED && menu_armed(&m), "a quick save over a quick save arms first");
+    menu_nav(&m, &FH, MN_CLOSE);
+    ck(!m.open && !menu_armed(&m), "closing disarms");
+    menu_open(&m, &FH);
+    ck(menu_cursor(&m) == sv && m.sub && !menu_armed(&m), "...and reopens on the square, not armed");
+    ck(menu_nav(&m, &FH, MN_OK) == MR_ARMED && fh.saved == 0, "...so the first Enter there arms again, it does not save");
+    menu_nav(&m, &FH, MN_LEFT);
+    /* actions that leave the menu forget the place */
+    goto_row(&m, "Display"); menu_nav(&m, &FH, MN_OK); menu_nav(&m, &FH, MN_BACK);
+    goto_row(&m, "Resume");
+    ck(menu_nav(&m, &FH, MN_OK) == MR_CLOSE && !m.parked, "Resume closes and forgets");
+    goto_row(&m, "Audio");                          /* (a stale cursor: the open must not keep it) */
+    menu_open(&m, &FH);
+    ck(menu_page(&m) == MP_MAIN && menu_cursor(&m) == 0, "...the next open is on Resume");
+    goto_row(&m, "Save state"); menu_nav(&m, &FH, MN_OK);
+    ck(menu_activate(&m, &FH, row_of(&m, "Slot 2")) == MR_CLOSE && fh.saved == 2 && !m.parked, "a save from the Save page closes and forgets");
+    menu_open(&m, &FH);
+    ck(menu_page(&m) == MP_MAIN && menu_cursor(&m) == 0, "...the next open is on Resume");
+    goto_row(&m, "Load state"); menu_nav(&m, &FH, MN_OK);
+    ck(menu_activate(&m, &FH, row_of(&m, "Slot 3")) == MR_CLOSE && fh.load_slot == 3, "a load closes");
+    menu_open(&m, &FH);
+    ck(menu_page(&m) == MP_MAIN && menu_cursor(&m) == 0, "...and forgets");
+    ck(menu_quick(&m, &FH, row_of(&m, "Load state")) == MR_CLOSE && fh.load_slot == -1, "a quick load closes at once (no guard)");
+    menu_open(&m, &FH);
+    ck(menu_cursor(&m) == 0, "...and forgets");
+    goto_row(&m, "Restore game");
+    ck(menu_nav(&m, &FH, MN_OK) == MR_CLOSE && fh.restored, "Restore game closes");
+    menu_open(&m, &FH);
+    ck(menu_cursor(&m) == 0, "...and forgets");
+    /* the map keeps it: back from the map, Esc reopens on the Map row */
+    fh.map_ok = 1; menu_refresh(&m, &FH);
+    int mp = goto_row(&m, "Map");
+    ck(menu_nav(&m, &FH, MN_OK) == MR_CLOSE && fh.mapped == 1 && !m.open && m.parked, "the map closes the menu, keeping the place (MENU_ACT_KEEP)");
+    menu_open(&m, &FH);
+    ck(menu_page(&m) == MP_MAIN && menu_cursor(&m) == mp, "...the next open is on the Map row");
+    /* the Quit confirm: Back goes up, Close is "No, keep playing" */
+    goto_row(&m, "Quit"); menu_nav(&m, &FH, MN_OK);
+    ck(menu_nav(&m, &FH, MN_BACK) == MR_PAGE && menu_page(&m) == MP_MAIN && !strcmp(m.row[menu_cursor(&m)].label, "Quit"), "Back on the Quit confirm goes up to Quit");
+    menu_nav(&m, &FH, MN_OK);
+    ck(menu_nav(&m, &FH, MN_CLOSE) == MR_CLOSE && !m.open && !m.parked && !fh.quit, "Close on the Quit confirm resumes and forgets (never reopen on it)");
+    menu_open(&m, &FH);
+    ck(menu_page(&m) == MP_MAIN && menu_cursor(&m) == 0, "...the next open is on Resume");
+    /* the legend: Close keeps the page and the entry; the L key's open is fresh */
+    goto_row(&m, "Legend"); menu_nav(&m, &FH, MN_OK);
+    int lg = menu_cursor(&m);
+    menu_nav(&m, &FH, MN_DOWN);
+    ck(menu_page(&m) == MP_LEGEND && menu_cursor(&m) == lg + 1, "the Legend page, one row down");
+    menu_nav(&m, &FH, MN_CLOSE); menu_open(&m, &FH);
+    ck(menu_page(&m) == MP_LEGEND && menu_cursor(&m) == lg + 1 && m.depth == 1, "Close in the legend reopens there");
+    goto_row(&m, "Back"); menu_nav(&m, &FH, MN_OK);
+    goto_row(&m, "Display"); menu_nav(&m, &FH, MN_OK);
+    menu_park(&m);
+    menu_open_page(&m, &FH, MP_LEGEND);
+    ck(m.open && menu_page(&m) == MP_LEGEND && m.depth == 1 && m.page[0] == MP_MAIN, "the L key opens the legend fresh, over a parked Display page");
+    menu_nav(&m, &FH, MN_BACK);
+    ck(menu_page(&m) == MP_MAIN, "...and its Back goes up to the main page");
+    menu_close(&m); menu_open(&m, &FH);
+    ck(menu_cursor(&m) == 0 && menu_page(&m) == MP_MAIN, "menu_close forgets");
+    /* the rows changed while it was closed: the cursor is clamped into them */
+    m.show |= MENU_SHOW_MODERN; menu_refresh(&m, &FH);
+    menu_nav(&m, &FH, MN_END);
+    int last = menu_cursor(&m);
+    menu_nav(&m, &FH, MN_CLOSE);
+    m.show &= ~MENU_SHOW_MODERN;                   /* Modern UI off meanwhile: one row fewer */
+    menu_open(&m, &FH);
+    ck(menu_cursor(&m) == last - 1 && menu_cursor(&m) == m.nrows - 1, "fewer rows on reopen: the cursor clamps to the last");
+    /* the scroll is kept (a finger scrolled the page away from the cursor) */
+    Menu mm;
+    MenuLayout L;
+    menu_init(&mm, MENU_SHOW_MOBILE); menu_open(&mm, &FH);
+    menu_layout(&L, &mm, 2400, 1080, MENU_LAYOUT_MOBILE, 0);
+    menu_scroll(&mm, &L, 3);
+    int top = mm.top[0];
+    ck(top == 3 && menu_cursor(&mm) == 0, "landscape: scrolled 3 rows, the cursor still on Resume");
+    menu_nav(&mm, &FH, MN_CLOSE); menu_open(&mm, &FH);
+    menu_layout(&L, &mm, 2400, 1080, MENU_LAYOUT_MOBILE, 1);
+    ck(L.top == top && menu_cursor(&mm) == 0, "...reopened with the same scroll (keep_top) and row");
+}
+
+/* #163: the quick save's confirm: the first press arms, the second saves; anything else disarms */
+static void t_menu_arm(void)
+{
+    printf("quick save arm  ");
+    memset(&fh, 0, sizeof fh);
+    fh.speed = 5; fh.tsize = 100; fh.music = 1;
+    Menu m;
+    menu_init(&m, MENU_SHOW_MOBILE);
+    menu_open(&m, &FH);
+    int sv = row_of(&m, "Save state"), ld = row_of(&m, "Load state");
+    ck(m.row[sv].v == 0, "no quick save yet: the save square overwrites nothing (v 0)");
+    ck(menu_quick(&m, &FH, sv) == MR_CLOSE && fh.saved == -1 && fh.acts == 1, "...so one tap saves (nothing to lose)");
+    fh.qsaved = 1; fh.saved = 0;
+    menu_open(&m, &FH);
+    ck(m.row[sv].v == 1 && m.row[ld].v == 0, "a quick save exists: the save square overwrites, the load square does not");
+    ck(menu_quick(&m, &FH, sv) == MR_ARMED && m.open && fh.saved == 0 && fh.acts == 1, "the first tap only arms");
+    ck(menu_armed(&m) && menu_cursor(&m) == sv && m.sub, "...armed, the focus on the square");
+    ck(menu_focus_sub(&m, sv, 1) == MR_NONE && menu_armed(&m), "hovering the same square keeps it armed");
+    ck(menu_quick(&m, &FH, sv) == MR_CLOSE && fh.saved == -1 && !m.open && !m.parked, "the second tap saves and resumes (the place forgotten)");
+    /* things that disarm */
+    menu_open(&m, &FH); fh.saved = 0;
+    menu_quick(&m, &FH, sv);
+    menu_disarm(&m);
+    ck(!menu_armed(&m) && menu_quick(&m, &FH, sv) == MR_ARMED && fh.saved == 0, "the timer's disarm: the next tap arms again");
+    ck(menu_focus_sub(&m, ld, 0) == MR_MOVED && !menu_armed(&m), "moving the focus to another row disarms");
+    menu_quick(&m, &FH, sv);
+    ck(menu_quick(&m, &FH, ld) == MR_CLOSE && fh.load_slot == -1 && fh.saved == 0, "armed save, then the load square: it loads (no save)");
+    menu_open(&m, &FH);
+    menu_quick(&m, &FH, sv);
+    ck(menu_activate(&m, &FH, sv) == MR_PAGE && menu_page(&m) == MP_SAVE && !menu_armed(&m), "a tap on the row's main part opens the page, disarmed");
+    menu_nav(&m, &FH, MN_BACK);
+    /* keys and pad: Right onto the square, Enter / A arms, Enter / A again saves; any other key disarms */
+    m.cur[0] = sv; m.sub = 0;
+    ck(menu_nav(&m, &FH, MN_RIGHT) == MR_MOVED && m.sub, "Right onto the save square (#160)");
+    ck(menu_nav(&m, &FH, MN_OK) == MR_ARMED && menu_armed(&m), "Enter arms");
+    ck(menu_nav(&m, &FH, MN_RIGHT) == MR_NONE && !menu_armed(&m) && m.sub, "Right (nowhere to go) still disarms");
+    menu_nav(&m, &FH, MN_OK);
+    ck(menu_nav(&m, &FH, MN_LEFT) == MR_MOVED && !menu_armed(&m) && !m.sub, "Left back to the row disarms");
+    menu_nav(&m, &FH, MN_RIGHT); menu_nav(&m, &FH, MN_OK);
+    ck(menu_nav(&m, &FH, MN_DOWN) == MR_MOVED && !menu_armed(&m) && menu_cursor(&m) == ld, "Down disarms");
+    menu_nav(&m, &FH, MN_UP); menu_nav(&m, &FH, MN_RIGHT); menu_nav(&m, &FH, MN_OK);
+    fh.qsaved = 0; menu_refresh(&m, &FH);
+    ck(!menu_armed(&m), "the quick save went away meanwhile: nothing to overwrite, disarmed");
+    fh.qsaved = 1; menu_refresh(&m, &FH);
+    menu_nav(&m, &FH, MN_OK);
+    ck(menu_nav(&m, &FH, MN_OK) == MR_CLOSE && fh.saved == -1, "Enter Enter on the square saves");
+    /* the load square: never armed */
+    fh.load_slot = 0;
+    menu_open(&m, &FH); m.cur[0] = ld; m.sub = 0;
+    menu_nav(&m, &FH, MN_RIGHT);
+    ck(menu_nav(&m, &FH, MN_OK) == MR_CLOSE && fh.load_slot == -1, "Enter on the load square loads at once");
+    /* the slot rows on the Save page are not guarded (they are a deliberate page away) */
+    menu_open(&m, &FH); goto_row(&m, "Save state"); menu_nav(&m, &FH, MN_OK);
+    ck(menu_activate(&m, &FH, row_of(&m, "Slot 3")) == MR_CLOSE && fh.saved == 3, "the Save page's slots save on one press");
 }
 
 /* #160: Save state / Load state as split rows: the page on the row, the quick save / load on a square */
@@ -617,8 +780,10 @@ static void t_menu(void)
     menu_open(&m, &FH);
     goto_row(&m, "Quit"); menu_nav(&m, &FH, MN_OK);
     ck(menu_page(&m) == MP_QUIT && !strcmp(m.row[menu_cursor(&m)].label, "No, keep playing"), "Quit asks first, on No");
-    ck(menu_nav(&m, &FH, MN_OK) == MR_PAGE && menu_page(&m) == MP_MAIN && !fh.quit, "Enter Enter does not quit");
-    menu_nav(&m, &FH, MN_OK); menu_nav(&m, &FH, MN_DOWN);
+    ck(menu_nav(&m, &FH, MN_OK) == MR_CLOSE && !m.open && !fh.quit, "Enter Enter does not quit: No, keep playing resumes (#163)");
+    menu_open(&m, &FH);
+    ck(menu_page(&m) == MP_MAIN && menu_cursor(&m) == 0, "...and forgets the place: the next open is on Resume");
+    goto_row(&m, "Quit"); menu_nav(&m, &FH, MN_OK); menu_nav(&m, &FH, MN_DOWN);
     ck(menu_nav(&m, &FH, MN_OK) == MR_CLOSE && fh.quit, "Yes quits");
     /* the mobile rows */
     Menu mm;
@@ -673,7 +838,8 @@ static void t_menu(void)
     int x, y, w, h, part;
     menu_row_rect(&L, 2, &x, &y, &w, &h);
     ck(menu_hit(&L, &m, x + 5, y + h / 2, &part) == 2 && part == MH_ROW, "a click inside row 2 hits it");
-    ck(menu_hit(&L, &m, 2, 2, &part) == -1, "outside the panel: nothing");
+    ck(menu_hit(&L, &m, 2, 2, &part) == -1 && part == MH_OUTSIDE, "outside the panel: no row, MH_OUTSIDE (#163: a tap there closes)");
+    ck(menu_hit(&L, &m, L.px + L.pw / 2, L.py + 1, &part) == -1 && part != MH_OUTSIDE, "...the panel's title is inside it");
     menu_layout(&L, &mm, 1080, 2400, MENU_LAYOUT_MOBILE, 0);
     ck(L.row_h >= 100 && L.scale >= 3, "mobile portrait: thumb-sized rows, large text");
     ck(L.pw <= 1080 && L.px >= 0 && L.nvis >= mm.nrows, "mobile portrait: the page fits the width and the height");
@@ -686,6 +852,7 @@ static void t_menu(void)
     menu_scroll(&mm, &L, -100);
     ck(mm.top[0] == 0, "scrolling clamps at the top");
     ck(menu_hit(&L, &mm, L.back_x, L.back_y, &part) == -1 && part == MH_TITLE_BACK, "the round back button");
+    ck(menu_hit(&L, &mm, L.px - 1, L.py + L.ph / 2, &part) == -1 && part == MH_OUTSIDE, "mobile: left of the column is outside");
     /* a choice row's arrows and a slider's track */
     menu_init(&mm, MENU_SHOW_MOBILE); menu_open(&mm, &FH);
     goto_row(&mm, "Game"); menu_nav(&mm, &FH, MN_OK);
@@ -800,6 +967,8 @@ int main(void)
     t_ctl_jump();  printf("ok\n");
     t_menu();      printf("ok\n");
     t_menu_split(); printf("ok\n");
+    t_menu_remember(); printf("ok\n");
+    t_menu_arm();  printf("ok\n");
     printf("%d checks, %d failures\n", checks, failures);
     return failures != 0;
 }

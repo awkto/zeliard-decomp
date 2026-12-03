@@ -54,8 +54,8 @@ cd port
 make                 # port/zeliard (SDL2 if pkg-config/sdl2-config finds it, else headless) + 17 test binaries
 make test            # physics (221) + combat/AI (260) + town (176) + boss (642) + shop (205)
                      #   + status (93) + playthrough (207) + audio (426) + cutscene (52)
-                     #   + video (198) + config (310) + sync (144) + mapview (113) + smooth (255)
-                     #   + legend (149) + prompt (62) = 3513 assertions.  Needs no game files:
+                     #   + video (198) + config (367) + sync (144) + mapview (113) + smooth (255)
+                     #   + legend (149) + prompt (62) = 3570 assertions.  Needs no game files:
                      #   every binary skips its data half when zeliard/ is not there.
 make verify          # 235 headless renders diffed against the DOSBox captures in docs/screenshots/,
                      #   plus the gd decoders vs tools/grp2png.py over all 31 intro/ending resources
@@ -283,7 +283,7 @@ build's.
 | W | **wide cavern view** (`key.wide`, `--wide`, `wide=` in the config, a checkbox in the web start screen's Display settings; off by default; #126, `docs/WIDESCREEN.md`): a 384x200 picture, a 16:10 shape (36 columns instead of 28), and Z's zoom-out levels up to 62 x 28 cells.  **It changes the game** (#126 step 5, `docs/WIDESCREEN.md` 8.4): the caverns run a wider ring, 70 columns (`E` = 17 more each side; a map too narrow for that takes the most it can: MP84 11, MP62 16), so everything in the zoom-out 2 picture is simulated (enemies walk, turn and shoot there, lifts move, water and lava animate, shots fly) and the ring's 4 hidden columns each side, where respawns and the ring-edge rules happen, stay off screen as in the original.  Aggro ranges are the original's.  W takes effect for the simulation at once: at the end of the frame the cavern is re-laid out for the other ring, the hero on the same cell and everything else as it was (enemies, shots, lifts; `docs/WIDESCREEN.md` 8.5), and so is a state load whose state ran the other ring (a state saved with W off, or before the wide view existed).  While paused the view shows the ring it has, the columns past it shaded, until the game steps again.  The stone frame keeps its 48 px sides, the strip above is tiled and the HUD panel stays its size, centred.  Z crops to the playfield and HUD and, in this view, goes on to the zoom-out levels (the Z row), T slides the wide picture, and every filter (crt-curved included) and the M map viewer work on it.  Boss rooms, the walk-in, the encounter card, the death dissolve, the status screen, towns, shops and cutscenes keep the original 320x200 frame (the window letterboxes it); MCGA only.  It is never on under `--trace`, `--headless` or `--screenshot` (`--wide --trace` is an error), so `make verify`, the traces and the scenarios run the original ring and are byte-identical; with W off the game is the original. |
 | *(menu)* | **split step** (Display → Split step in the in-game menu, also the ⚙ menu on Android: Off / Sprites / Wipe; `--split-step[=0|1|2|sprites|wipe]`, `split_step=0/1/2` in the config, the old `on` / `off` still read; **Sprites by default** in the native desktop and Android builds since #145, off with `--no-split-step`, `--split-step=0` or `split_step=0`; #143, #161): each cavern and town step goes out as two pictures one display refresh apart.  **Sprites** (1, #143): the first is the new step's scenery (the scrolled tiles, the fixtures and the HUD) with the previous picture's sprites left where they were; the second, a refresh later, is the whole step with the hero, enemies, shots and spells at their new places.  **Wipe** (2, #161) imitates what the DOSBox builds really show in 120 Hz recordings of both: their screen samples the emulated VGA memory while the original is still drawing a step, top to bottom, so the *bottom* of the playfield shows the new step first and the top follows a refresh later, at a different height every step.  The wipe's first picture is the previous picture with the new step's picture in a band at the bottom of the playfield; the band is 25-75 % of the playfield high, pseudo-random but fixed by the step's number (`smooth_wipe_rows`), so a run is reproducible; the HUD and the rows above the band change with the second picture.  It needs only the previous and the new picture (no scenery pass), applies to the cavern (the wide view and its zoom-outs too) and the town, and `--smooth-log` prints the band of each (`SM W`).  The step clock is untouched (the second picture goes out inside the step's wait), so the game's speed is the same.  Both switch themselves off during fast-forward, while smooth scrolling slides a step, in shops, menus, cutscenes and dissolves, and when a step is too short for two refreshes; with the blade out only the swing's first picture is split (its half-way picture changes only sprites).  Native builds only (the web build has no per-refresh present).  Presentation only: `make verify`, the traces and the scenarios never reach it. |
 | *(menu)* | **lock step to display** (Display → Lock step to display; `--smooth-lock` / `--no-smooth-lock`, `smooth_lock=0/1` in the config; **off by default**; native builds; #161): every step lasts exactly `round(step / refresh)` display refreshes (`smooth_lock_frames`), counted on the display's frame clock, instead of the timer's 67.6 ms.  At speed 6 on a 120 Hz display that is 8 refreshes (66.7 ms), so the game runs at 15.0 steps a second instead of 14.8, **1.4 % fast** (speed 5: 10 refreshes, speed 7: 6, also within 1.4 %; on 60 Hz 4 and 5); the menu row shows the rate it runs at, locked and not (`On, 15.0/s (+1.4%)` / `Off (14.8/s)`).  The step sequence the engine sees is unchanged; only its wall-clock pace moves.  It removes the 9-refresh steps a free-running timer beats into (one in about nine at speed 6), with smooth scrolling on or off; with it on, a 1-cell scroll slides over exactly 8 refreshes, one source pixel a refresh.  **The frame clock** (`fclock.c`): on Android the NDK's `AChoreographer` (API 24+, looked up at run time with `dlopen` / `dlsym` since the app's minSdk is 21; its frame callbacks run on a thread of their own with an `ALooper` and hand the vsync time to the main loop; `postFrameCallback64` where the system has it, else the 32-bit `long` time is widened); on the desktop the vsync'd present (a present that blocks ends at a refresh, and the next frame begins when it returns); without either (no choreographer callback within half a second, an Android older than 7.0, vsync off) a timer grid at the display's refresh period.  While smooth scrolling or the lock is on, the main loop waits for the clock instead of sleeping: a step begins in the first refresh at or past its deadline (or, locked, exactly N refreshes after the last one), and every refresh gets exactly one picture: the step's, a slide's, the split's second part, or the held one (the touch controls and the OSD redrawn).  This also drops the old rule that held a present back within a refresh of a deadline, which made 65 % of step pictures on the phone follow a 2-refresh gap: on the clock the step's picture goes out in the refresh after the last held one.  Fast-forward, menus and headless runs never use it.  Test hooks: `ZEL_DISPLAY_HZ=N` makes the clock a timer grid at N Hz (with `SDL_RENDER_VSYNC=0`, a desktop or Xvfb run stands in for a 120 Hz phone), and `--smooth-log` adds an `SM V` line per picture (its kind: `F` a step's, `I` a slide's, `H` held, `1` / `2` the split's parts; the frame number and time; the world and hero offsets), `SM L` per locked step (its frames), `SM M` for refreshes the loop missed and `SM W` for the wipe's band; `ZEL_LAT_LOG`'s `P` lines carry the frame number (`f=`).  Presentation only: `make verify`, the traces and the scenarios never reach it (byte-identical with every option forced on). |
-| Esc | **the in-game menu** (#139, see [The in-game menu](#the-in-game-menu-esc)): pauses the game; Esc again or Enter on *Resume* resumes, **Q** quits.  The web page keeps the plain pause (window title / its own HTML settings panel) |
+| Esc | **the in-game menu** (#139, see [The in-game menu](#the-in-game-menu-esc)): pauses the game; Esc again or Enter on *Resume* resumes (Esc closes it from any page and the next Esc reopens there, #163), **Q** quits.  The web page keeps the plain pause (window title / its own HTML settings panel) |
 
 **A / S attack shortcuts** (`autoatk.c`, interactive play only).  The game reads the sword as an
 *edge* (`set_buttons` latches a 0 to 1 transition, fight.bin consumes it at 6E81), so a held sword
@@ -387,7 +387,7 @@ under Modern UI.
 | F9 or Backspace | **Speed change**, as in the cavern (A / S do nothing in a town: Up is a door there) |
 | F / F11 / Alt+Enter | toggle fullscreen |
 | Z | zoom: crop the decorative frame (as in the cavern) |
-| Esc | **the in-game menu** (#139, see [The in-game menu](#the-in-game-menu-esc)): pauses the game; Esc again or Enter on *Resume* resumes, **Q** quits.  The web page keeps the plain pause (window title / its own HTML settings panel) |
+| Esc | **the in-game menu** (#139, see [The in-game menu](#the-in-game-menu-esc)): pauses the game; Esc again or Enter on *Resume* resumes (Esc closes it from any page and the next Esc reopens there, #163), **Q** quits.  The web page keeps the plain pause (window title / its own HTML settings panel) |
 
 ### A game controller
 
@@ -482,7 +482,7 @@ controls; the classic overlay keeps them when both are off):
 | ENTER in a dialog: OK | START (it reads OK); under Modern UI also ATTACK |
 | ENTER in the sage's name box (Modern UI) | START, reading OK |
 | ENTER on the pause: resume | the menu's Resume, the gear |
-| SAVE / LOAD (quick save / load) | the menu's main page: the **⚡** square at the right end of **Save state** / **Load state** (2 taps: gear, the square, #160); the rest of the row opens the page with the slots |
+| SAVE / LOAD (quick save / load) | the menu's main page: the square at the right end of **Save state** (gold, arrow into a tray) / **Load state** (teal, circular arrow) (2 taps: gear, the square, #160; a quick save over a quick save takes a second tap to confirm, #163); the rest of the row opens the page with the slots |
 | SPD (the F9 dialog) | the menu's Speed row; the strip's − / + with **Speed buttons** on |
 | F7 (Restore Game) without a keyboard | the menu's main page: **Restore game** |
 
@@ -524,11 +524,12 @@ Issue #139 step 1 (`menu.c`, `menu_sdl.c`, `menufont.c`; design in `docs/INGAME_
 **Esc**, the Android **Back** button, the controller's **Start** (**Back / View** under Modern
 controls, #154) and the touch overlay's gear (and Esc pill, in the classic overlay) open a menu over the paused game; it replaces the pause that only showed in the window
 title.  It opens on **Resume**, so Esc then Enter (or Esc twice) still resumes, and **Q** still
-quits while it is up.  Pages:
+quits while it is up -- unless it was closed with Esc / Back on another page or row: it then
+**reopens where it was closed** (#163, below).  Pages:
 
 | page | rows |
 |---|---|
-| (main) | Resume · *Speed (Modern UI only)* · Save state › ⚡ · Load state › ⚡ (split rows, #160, below) · Restore game (F7, #154) · Display › · Audio › · Game › · Fixes › · Controls › · Map · Legend › · Quit › |
+| (main) | Resume · *Speed (Modern UI only)* · Save state › [SAVE] · Load state › [LOAD] (split rows, #160, #163, below) · Restore game (F7, #154) · Display › · Audio › · Game › · Fixes › · Controls › · Map · Legend › · Quit › |
 | Save state / Load state | Quick save (load) and slots 1-9, each with its time or *empty*; the same files as Ctrl+. / Ctrl+1-9 and Ctrl+\ / Alt+1-9.  Picking one resumes and the save / load runs at the end of that frame, as the keys do; empty slots, and anywhere the keys would be refused (a shop, the status screen, a dialogue), are dimmed |
 | Display | Filter (F3), Zoom (Z: on / off, or the four levels in the wide view), Widescreen (W), Smooth scrolling (T: Off / Camera / Full / Soft / Hybrid), Lock step to display (#161), Split step (Off / Sprites / Wipe, #143, #161), Aspect (4:3 / 1:1, live), Fullscreen (F11, desktop only), Orientation (Portrait / Landscape, mobile only, live), Video driver (*next start*) |
 | Audio | Music (F1), Sound effects (F2), Sound device (AdLib / PC speaker / Tandy, *next start*) |
@@ -537,7 +538,7 @@ quits while it is up.  Pages:
 | Controls | desktop: every action and its keys, generated from the live binding table (so a `key.*` rebinding shows); mobile: on-screen controls Auto / On / Off, size, height (Lowest .. Highest, `touch.height`, #157), Buttons row (Top / Bottom, `touch.pills`, #160), opacity, vibrate on press, Speed buttons (the touch − SPEED + strip under Modern UI, off by default, `touch.speed_strip`, #154) |
 | Map | the M viewer (caverns only) |
 | Legend | the compendium (L, #149, below): Items › · Weapons & shields › · Spells › · Towns › · Bosses › · Enemies › · Hide unreached |
-| Quit | *Quit the game?* — *No, keep playing* first, then *Yes, quit* |
+| Quit | *Quit the game?* — *No, keep playing* (resumes, #163) first, then *Yes, quit* |
 
 Every row calls the function its hotkey calls, so a change applies at once and is remembered in
 `zeliard.ini` exactly as the hotkey's is (at exit); the menu's own additions are `touch=auto|on|off`
@@ -545,7 +546,8 @@ plus `touch.size` / `touch.height` / `touch.pills` / `touch.opacity` / `touch.ha
 the next start.  Two layouts, `--menu-layout desktop|mobile` (Android defaults to mobile):
 
 * **desktop**: a compact centred panel, the hotkey next to each row, ◂ value ▸ choices; arrows /
-  Enter / Esc, Home / End / PgUp / PgDn, mouse hover and click (right click = back, wheel scrolls);
+  Enter / Backspace (up a page) / Esc (close), Home / End / PgUp / PgDn, mouse hover and click (right
+  click = up a page, the mouse's Back button = close, wheel scrolls, a click outside the panel closes);
 * **mobile**: touch first, in the navy / gold / teal of the shipped Zeliard apps: big pill rows, a
   round back button, switches, arrow buttons and draggable sliders, a page that scrolls under a
   finger; anchored low in portrait (the paused picture stays in view above it), a capped column in
@@ -553,7 +555,7 @@ the next start.  Two layouts, `--menu-layout desktop|mobile` (Android defaults t
 
 **Save state / Load state are split rows** (#160, `MK_SPLIT`; they replace #154's separate Quick save
 and Quick load rows, in both layouts now).  Most of the row opens the page with the slots (›); a
-square at its right end, marked with a gold lightning bolt, does a **quick save** / **quick load**
+square at its right end (#163: a save icon and a load icon, below) does a **quick save** / **quick load**
 (the Ctrl+. / Ctrl+\ slot) and resumes.  The quick slot's time (or *empty*) is shown in the row,
 right-aligned before the ›, smaller when it has to be; the Load square is dimmed while there is no
 quick save, and the Save square wherever saving is refused.
@@ -564,6 +566,51 @@ quick save, and the Save square wherever saving is refused.
   onto the square (a gold ring), where **Enter** / **A** does the quick action and **Left** comes back;
   **Up** / **Down** leave the row on its main part.  With the square dimmed, Right opens the page as
   on any submenu row.  The desktop footer says which (*Enter: open   Right: quick save*).
+
+**The two squares cannot be mistaken for each other** (#163).  Quick **save** is a gold arrow
+pointing down into a tray, on a warm brown square with a gold-brown edge; quick **load** is a teal
+circular "restore" arrow (anticlockwise, back in time) on a deep teal square.  On the phone layout
+each square also has its name under the icon, *SAVE* / *LOAD*; the focus ring and the quick slot's
+time in the row take the square's colour (gold for save, teal for load); a dimmed square is grey.
+
+**A quick save that would overwrite the quick slot asks twice** (#163).  The first tap (click,
+Enter / A on the square) only **arms** it: the square turns red, the row reads *Tap again to
+overwrite* (*Click again*, *Enter again*, *A again*: whatever armed it), and a red bar along the
+square's top runs out over **2 seconds**.  A second press within that time saves; the bar running
+out, any other key or button, the focus moving, or the menu closing disarms it.  With the quick slot
+empty there is nothing to lose and one press saves, as before.  A tap-twice confirm rather than a
+press-and-hold: nothing else in the menu is held (every row acts on a tap), a hold is invisible
+until you know it is there, it needs a finger kept still on a list that also scrolls under a drag,
+and the same two presses work unchanged for the mouse, the keys and the pad.  **Quick load has no
+guard**: it destroys nothing on disk (the quick slot is still there afterwards), it is the one-press
+panic button the touch QLOAD pill and Ctrl+\ already are, and the accident #163 was about -- tapping
+save when load was meant -- is now prevented by the shapes and colours on one side and the confirm
+on the other.  The Save page's slot rows stay one press: they are a deliberate page away.
+
+**Close, Back and the remembered place** (#163).  Two different things leave a page:
+
+| input | does |
+|---|---|
+| **Close**: Esc, Android **Back**, the pad's **Back / View** and **Start**, the mouse's Back button, the gear / pause key again, a **tap or click outside the panel**, L in the legend | closes the menu from any page and **remembers** the page (the whole page stack), the focused row (on its square too, never armed) and the scroll; the next Esc / Back / gear / Start **reopens right there** |
+| **Back**: the round ◂ in the title bar, **Left** or pad **B** on a submenu, Backspace, the right mouse button | goes **up one page**; on the main page it closes, remembering the row |
+
+The remembered place is **reset to the main page** (the next open is on Resume) after an action
+that leaves the menu: **Resume**, a **save** or **load** (a slot or a quick square), **Restore game**,
+and **No, keep playing** on the Quit confirm.  **Map** keeps it: close the map and Back reopens the
+menu on the Map row.  The two sub-dialogs:
+
+* the **Quit confirm** is a question, not a place: Close there means *No, keep playing* (it resumes
+  and forgets, so a reopen never lands on *Quit the game?* one Enter from quitting); Back (◂, B,
+  Left, Backspace) goes up to the main page, on Quit;
+* the **legend** is reading: Close keeps the page and the entry (look at the game, Back, read on);
+  Left / Right there jump between entries and only go up from the first one, B and ◂ go up.  The L
+  key opens the legend fresh (its main page) whatever was remembered, and L again closes it,
+  remembering, like Esc.
+
+If the rows changed while it was closed (Modern UI turned off, a slot emptied, the legend rebuilt
+from the record) the cursor is kept in range and on a row that can be focused.  One habit changes:
+Esc then Enter resumes only when the menu was last left on Resume (or by an action); **Esc twice**
+always resumes.
 
 The text is the public-domain X11 8x13 bold font (`menufont.c`, generated by
 `tools/gen_menufont.py`), drawn from a texture atlas at an integer scale.  Presentation and input
@@ -1563,7 +1610,7 @@ scroll_row 61).  The map header's own start (26,16) is a different entry; use
     same eight through `audio_sfx_pace(2)`, handed over four at a time as a callback
     chunk sees them, come out as eight separate blips 2 ticks apart (measured on the
     rendered WAV, quarter-tick windows of the sample-to-sample difference).
-* `test_config.c` — 310 assertions over the settings file (#42, the smooth modes #138 and #161's hybrid, the `touch=`, `touch.haptics` and `orientation` keys #139, `split_step` #143 (off / sprites / wipe, #161), `smooth_lock` #161, `fix_feather` #150, `fast_talk` #148, `speed` #145, `modern_ui` #152, `modern_controls` and `touch.speed_strip` #154, `touch.height` #157, `touch.pills` #160), the attack-shortcut pulse machine, where Modern controls' JUMP goes (`ctl_jump`, #154), SWIPE in the air (`swipe_air` / `hero_airborne`, #158) and the in-game menu's model, layout and font (#139: navigation, wrapping choices, sliders, disabled rows, the confirm page, the desktop and mobile rows and layouts, hit-testing; #160's split Save / Load state rows: Right onto the square and Left off it, Enter on either part, a dim square, the square's rect and hits in both layouts and orientations): the sentinels
+* `test_config.c` — 367 assertions over the settings file (#42, the smooth modes #138 and #161's hybrid, the `touch=`, `touch.haptics` and `orientation` keys #139, `split_step` #143 (off / sprites / wipe, #161), `smooth_lock` #161, `fix_feather` #150, `fast_talk` #148, `speed` #145, `modern_ui` #152, `modern_controls` and `touch.speed_strip` #154, `touch.height` #157, `touch.pills` #160), the attack-shortcut pulse machine, where Modern controls' JUMP goes (`ctl_jump`, #154), SWIPE in the air (`swipe_air` / `hero_airborne`, #158) and the in-game menu's model, layout and font (#139: navigation, wrapping choices, sliders, disabled rows, the confirm page, the desktop and mobile rows and layouts, hit-testing; #160's split Save / Load state rows: Right onto the square and Left off it, Enter on either part, a dim square, the square's rect and hits in both layouts and orientations; #163's remembered place (Close vs Back, the page stack, row, square and scroll kept, forgotten after Resume / save / load / Restore / the Quit confirm, kept by the map, the L key's fresh legend, rows that changed meanwhile, a tap outside the panel) and the quick save's arm and confirm (empty slot: one press; arm, confirm, every way it disarms; quick load and the slot rows unguarded)): the sentinels
   `config_init` leaves, a full `key=value` parse, the lines it ignores (junk, a
   bare `=`, an unknown key, a bad boolean) and the whitespace/CRLF trimming, the
   `on`/`off`/`true`/`no` spellings, a lossless render+parse round trip, the atomic

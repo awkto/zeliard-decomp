@@ -33,6 +33,16 @@ open page shows the new value.  Save / load / map / quit close the menu: the sta
 the end of the next frame (the only resumable point), the map viewer holds the game like M does.
 The window title keeps a short `[PAUSED]`.
 
+#163 splits leaving a page in two.  `MN_CLOSE` (Esc, Android Back, the pad's Back / View, a tap
+or click outside the panel; `menu_ui_hide` for Start, the pause key and L) closes from any page
+and **parks** the menu (`menu_park`: the page stack, rows, square focus and scroll are kept, the
+arm is not), so the next `menu_open` reopens there.  `MN_BACK` (the round ◂, Left / B on a
+submenu, Backspace, right click) goes up one page.  Resume, a save, a load, Restore game and the
+Quit confirm's *No, keep playing* forget the place (`menu_close`; `act()` returns
+`MENU_ACT_CLOSE`); the map keeps it (`MENU_ACT_KEEP`).  `MN_CLOSE` on the Quit confirm is *No,
+keep playing*.  The quick save square arms on its first press when the quick slot holds a state
+(the host's `get()` for the split row) and saves on the second; menu_sdl.c disarms it after 2 s.
+
 Under `--trace`, `--headless`, `--screenshot` and the harness nothing is ever paused (there is no
 window), so the menu cannot appear and every trace stays byte-identical with main.
 

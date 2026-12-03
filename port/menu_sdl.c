@@ -4,6 +4,7 @@
 #include "menufont.h"
 #include <string.h>
 #include <stdio.h>
+#include <math.h>
 
 typedef struct { Uint8 r, g, b; } Rgb;
 /* the shipped apps' palette (zeliard-wasm's page, TouchOverlayView.kt) */
@@ -11,7 +12,12 @@ static const Rgb NAVY = { 0x08, 0x10, 0x20 }, BTN = { 0x18, 0x30, 0x4f }, EDGE =
                  GOLD = { 0xe8, 0xb8, 0x4b }, CRIMSON = { 0xd6, 0x45, 0x3f }, TEAL = { 0x54, 0xc8, 0xe0 },
                  GREEN = { 0x6e, 0xe0, 0xa0 }, GREEN_BG = { 0x14, 0x3a, 0x2f }, TEXT = { 0xe6, 0xec, 0xf5 },
                  DIM = { 0x7d, 0x8a, 0xa3 }, OFF = { 0x5a, 0x6a, 0x85 }, DEEP = { 0x0f, 0x20, 0x38 },
-                 SOFT = { 0xa9, 0xb4, 0xc8 };       /* #149: the legend's running text, between DIM and TEXT */
+                 SOFT = { 0xa9, 0xb4, 0xc8 },       /* #149: the legend's running text, between DIM and TEXT */
+                 /* #163: the quick squares: save warm (gold on brown), load cool (teal on deep teal), an
+                  * armed save red (light red on dark red, the countdown bar in CRIMSON) */
+                 WARM_BG = { 0x3d, 0x2a, 0x12 }, COOL_BG = { 0x0c, 0x33, 0x3d },
+                 WARM_EDGE = { 0x7a, 0x5a, 0x24 }, COOL_EDGE = { 0x22, 0x68, 0x78 },
+                 ARM_BG = { 0x52, 0x14, 0x14 }, ARM_TXT = { 0xff, 0xc4, 0xb8 };
 
 void menu_ui_init(MenuUI *u, int layout)
 {
@@ -20,8 +26,21 @@ void menu_ui_init(MenuUI *u, int layout)
     menu_init(&u->m, layout == MENU_LAYOUT_MOBILE ? MENU_SHOW_MOBILE : MENU_SHOW_DESKTOP);
 }
 int  menu_ui_open(const MenuUI *u) { return u->m.open; }
-void menu_ui_show(MenuUI *u, const MenuHost *h) { menu_open(&u->m, h); u->fdown = u->mdrag = 0; u->keep_top = 0; }
-void menu_ui_hide(MenuUI *u) { menu_close(&u->m); u->fdown = u->mdrag = 0; }
+/* #163: a parked menu reopens with its scroll exactly as it was (keep_top), a fresh one shows its cursor */
+void menu_ui_show(MenuUI *u, const MenuHost *h)
+{
+    int back = u->m.parked;
+    menu_open(&u->m, h);
+    u->fdown = u->mdrag = u->mout = 0;
+    u->keep_top = back;
+}
+void menu_ui_show_page(MenuUI *u, const MenuHost *h, int page)
+{
+    menu_open_page(&u->m, h, page);
+    u->fdown = u->mdrag = u->mout = 0;
+    u->keep_top = 0;
+}
+void menu_ui_hide(MenuUI *u) { menu_park(&u->m); u->fdown = u->mdrag = u->mout = 0; }
 void menu_ui_shutdown(MenuUI *u) { if (u->font) SDL_DestroyTexture(u->font); u->font = NULL; u->font_ren = NULL; }
 
 /* ------------------------------------------------------------ primitives */
@@ -74,24 +93,69 @@ static void tri(SDL_Renderer *r, int cx, int cy, int hh, int dir)
     }
 }
 
-/* #160: a lightning bolt (the quick save / load square), centred on (cx, cy), half-height hh: a
- * six-point outline filled a scanline at a time (even-odd) */
-static void bolt(SDL_Renderer *r, int cx, int cy, int hh)
+/* #163: a filled polygon (even-odd, a scanline at a time): n points (x, y) in units of `k` pixels
+ * about (cx, cy) */
+static void poly(SDL_Renderer *r, const float *P, int n, int cx, int cy, float k)
 {
-    static const int P[6][2] = { { 36, -100 }, { -60, 18 }, { -8, 18 }, { -36, 100 }, { 60, -18 }, { 8, -18 } };
-    for (int y = -hh; y <= hh; y++) {
-        int xs[6], n = 0;
-        long yy = (long)y * 100 * 2 + 100;                       /* the scanline's middle, in hundredths of hh, doubled */
-        for (int k = 0; k < 6; k++) {
-            const int *a = P[k], *b = P[(k + 1) % 6];
-            long ay = (long)a[1] * hh * 2, by = (long)b[1] * hh * 2;
+    float y0 = 1e9f, y1 = -1e9f;
+    for (int i = 0; i < n; i++) { float y = P[2 * i + 1] * k; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    for (int y = (int)floorf(y0); y <= (int)ceilf(y1); y++) {
+        float yy = y + 0.5f, xs[16];
+        int m = 0;
+        for (int i = 0; i < n && m < 16; i++) {
+            float ax = P[2 * i] * k, ay = P[2 * i + 1] * k, bx = P[2 * ((i + 1) % n)] * k, by = P[2 * ((i + 1) % n) + 1] * k;
             if ((ay <= yy) == (by <= yy)) continue;
-            long ax = (long)a[0] * hh, bx = (long)b[0] * hh;      /* x in hundredths */
-            xs[n++] = (int)((ax + (bx - ax) * (yy - ay) / (by - ay)) / 100);
+            xs[m++] = ax + (bx - ax) * (yy - ay) / (by - ay);
         }
-        for (int i = 1; i < n; i++) for (int j = i; j > 0 && xs[j - 1] > xs[j]; j--) { int t = xs[j]; xs[j] = xs[j - 1]; xs[j - 1] = t; }
-        for (int i = 0; i + 1 < n; i += 2) fill(r, cx + xs[i], cy + y, xs[i + 1] - xs[i] + 1, 1);
+        for (int i = 1; i < m; i++) for (int j = i; j > 0 && xs[j - 1] > xs[j]; j--) { float t = xs[j]; xs[j] = xs[j - 1]; xs[j - 1] = t; }
+        for (int i = 0; i + 1 < m; i += 2) {
+            int xa = (int)lroundf(xs[i]), xb = (int)lroundf(xs[i + 1]);
+            fill(r, cx + xa, cy + y, xb - xa, 1);
+        }
     }
+}
+
+/* #163: quick save: an arrow pointing down into a tray.  (cx, cy) the middle, s the half-size */
+static void icon_save(SDL_Renderer *r, int cx, int cy, int s)
+{
+    static const float ARROW[] = { -0.17f, -1.0f, 0.17f, -1.0f, 0.17f, -0.18f, 0.52f, -0.18f, 0.0f, 0.40f, -0.52f, -0.18f, -0.17f, -0.18f };
+    static const float TRAY[] = { -0.92f, 0.12f, -0.72f, 0.12f, -0.72f, 0.72f, 0.72f, 0.72f, 0.72f, 0.12f, 0.92f, 0.12f, 0.92f, 0.92f, -0.92f, 0.92f };
+    poly(r, ARROW, 7, cx, cy, (float)s);
+    poly(r, TRAY, 8, cx, cy, (float)s);
+}
+
+/* #163: quick load: a circular "restore" arrow running anticlockwise (back in time).  A ring
+ * (radius 0.7 s, a quarter of s thick) open at the top, its head at the top right pointing left */
+static void icon_load(SDL_Renderer *r, int cx, int cy, int s)
+{
+    const float R = 0.70f * s, t = 0.25f * s, ro = R + t / 2, ri = R - t / 2;
+    const float PI = 3.14159265f, gap0 = 60.0f, gap1 = 125.0f;      /* the opening, degrees (0 = right, anticlockwise) */
+    int lim = (int)ceilf(ro);
+    for (int y = -lim; y <= lim; y++) {
+        int run = 0, on = 0;
+        for (int x = -lim; x <= lim + 1; x++) {
+            int in = 0;
+            if (x <= lim) {
+                float fx = x + 0.5f, fy = y + 0.5f, d2 = fx * fx + fy * fy;
+                if (d2 <= ro * ro && d2 >= ri * ri) {
+                    float a = atan2f(-fy, fx) * 180.0f / PI;
+                    if (a < 0) a += 360.0f;
+                    in = !(a > gap0 && a < gap1);
+                }
+            }
+            if (in && !on) { run = x; on = 1; }
+            if (!in && on) { fill(r, cx + run, cy + y, x - run, 1); on = 0; }
+        }
+    }
+    /* the head: the arc runs anticlockwise from gap1 round to gap0, so it ends at gap0, pointing on
+     * into the opening */
+    float a = gap0 * PI / 180.0f, ex = cosf(a) * R, ey = -sinf(a) * R;
+    float tx = -sinf(a), ty = -cosf(a);                 /* the anticlockwise tangent (screen y down) */
+    float nx = cosf(a), ny = -sinf(a);                  /* outwards */
+    float hw = t * 1.25f, hl = t * 1.5f;
+    float P[6] = { (ex + nx * hw) / s, (ey + ny * hw) / s, (ex - nx * hw) / s, (ey - ny * hw) / s,
+                   (ex + tx * hl) / s, (ey + ty * hl) / s };
+    poly(r, P, 3, cx, cy, (float)s);
 }
 
 /* ------------------------------------------------------------------ text */
@@ -182,16 +246,48 @@ static void arrows(MenuUI *u, SDL_Renderer *ren, int rx, int ry, int rw, int rh,
     tri(ren, rxx, cy, hh, +1);
 }
 
-/* #160: a split row's square: a bolt, gold when the quick slot can be used, the focus a gold ring */
+/* #163: is row i's square the armed quick save?  And what the row says then, by the input that armed it */
+static int armed_row(const MenuUI *u, int i) { return menu_armed(&u->m) && menu_cursor(&u->m) == i; }
+static const char *arm_text(const MenuUI *u)
+{
+    switch (u->arm_src) {
+    case MENU_SRC_TOUCH: return "Tap again to overwrite";
+    case MENU_SRC_MOUSE: return u->L.mobile ? "Tap again to overwrite" : "Click again to overwrite";
+    case MENU_SRC_PAD:   return "A again to overwrite";
+    default:             return "Enter again to overwrite";
+    }
+}
+
+/* #160: a split row's square.  #163: two squares that cannot be mistaken for each other: save a gold
+ * arrow down into a tray on a warm square, load a teal circular restore arrow on a cool one, each
+ * with its name under it where there is room (the phone layout); the focus a ring in the square's
+ * own colour.  An armed save turns red, with a bar along its top that runs out as its two seconds do. */
 static void quick_square(MenuUI *u, SDL_Renderer *ren, int i, int focus, int pressed, int bw, int rad)
 {
     const MenuLayout *L = &u->L;
     const MenuRow *r = &u->m.row[i];
     int qx, qy, qw, qh;
     if (!menu_quick_rect(L, i, &qx, &qy, &qw, &qh)) return;
-    box(ren, qx, qy, qw, qh, rad, focus ? bw * 2 + 1 : bw, focus ? GOLD : EDGE, 255, pressed ? EDGE : r->quick ? BTN : DEEP, r->quick ? 255 : 150);
-    col(ren, r->quick ? GOLD : OFF, 255);
-    bolt(ren, qx + qw / 2, qy + qh / 2, qh * 33 / 100);
+    int save = r->it->id == MI_SAVE_SLOT, armed = save && armed_row(u, i);
+    Rgb accent = save ? GOLD : TEAL, edge = save ? WARM_EDGE : COOL_EDGE, bg = save ? WARM_BG : COOL_BG, ic = accent;
+    if (armed) { accent = edge = CRIMSON; bg = ARM_BG; ic = ARM_TXT; }
+    if (!r->quick) { edge = EDGE; bg = DEEP; ic = OFF; }
+    if (pressed && !armed) bg = EDGE;
+    int b = focus || armed ? bw * 2 + 1 : bw;
+    box(ren, qx, qy, qw, qh, rad, b, focus || armed ? accent : edge, 255, bg, r->quick ? 255 : 150);
+    const char *name = save ? "SAVE" : "LOAD";
+    int ls = qh * 22 / 100 / MENUFONT_H;               /* the name: about a fifth of the square, crisp */
+    int label = L->mobile && ls >= 1 && tw(name, ls) <= qw - 2 * b - 2;
+    int cy = label ? qy + qh * 38 / 100 : qy + qh / 2, hs = label ? qh * 25 / 100 : qh * 34 / 100;
+    col(ren, ic, 255);
+    if (save) icon_save(ren, qx + qw / 2, cy, hs); else icon_load(ren, qx + qw / 2, cy, hs);
+    if (label) text(u, ren, name, qx + (qw - tw(name, ls)) / 2, qy + qh - qh * 9 / 100 - (MENUFONT_ASCENT + 1) * ls, ls, ic, 255, qw);
+    if (armed) {                                       /* the time left to confirm, a bar along the top (the name is at the foot) */
+        Uint32 el = SDL_GetTicks() - u->arm_t;
+        int left = el >= MENU_ARM_MS ? 0 : (int)(MENU_ARM_MS - el);
+        int bx = qx + b + rad / 2, bwid = qw - 2 * (b + rad / 2), bh = qh / 16 > 2 ? qh / 16 : 2;
+        col(ren, CRIMSON, 255); fill(ren, bx, qy + b + 1, (int)((long)bwid * left / MENU_ARM_MS), bh);
+    }
 }
 
 /* #160: the row of a split row: the page's part (label, the quick slot's time, the gold arrow), then the square */
@@ -203,34 +299,46 @@ static void draw_split(MenuUI *u, SDL_Renderer *ren, int i, int focus, int sub, 
     if (!menu_row_rect(L, i, &rx, &ry, &rw, &rh)) return;
     int sc = L->scale, mw = rw - L->quick_w - L->quick_gap, cy = ry + rh / 2;
     int pad, aw, lw;
+    int save = r->it->id == MI_SAVE_SLOT, armed = save && armed_row(u, i);
     if (L->mobile) {
         int bw = rh / 30 > 1 ? rh / 30 : 1;
         pad = rh / 3;
         box(ren, rx, ry, mw, rh, rh / 2, focus && !sub ? bw * 2 + 1 : bw, focus && !sub ? GOLD : EDGE, 255, pressed == MH_ROW ? EDGE : BTN, 255);
-        lw = text(u, ren, r->label, rx + pad, mid(ry, rh, sc), sc, TEXT, 255, mw - 2 * pad);
-        col(ren, GOLD, 255); tri(ren, rx + mw - pad - rh / 8, cy, rh / 7, +1);
         aw = rh / 4;
+        if (armed) {                                 /* #163: the row says what the next tap does, in the square's red */
+            const char *msg = arm_text(u);
+            int ms = fit_all(msg, sc, mw - 3 * pad - aw);
+            lw = text(u, ren, msg, rx + pad, mid(ry, rh, ms), ms, ARM_TXT, 255, mw - 3 * pad - aw);
+        } else lw = text(u, ren, r->label, rx + pad, mid(ry, rh, sc), sc, TEXT, 255, mw - 2 * pad);
+        col(ren, GOLD, 255); tri(ren, rx + mw - pad - rh / 8, cy, rh / 7, +1);
         quick_square(u, ren, i, focus && sub, pressed == MH_QUICK, bw, rh / 4);
     } else {
         pad = 6 * sc;
         if (focus && !sub) { col(ren, BTN, 255); fill(ren, rx, ry, mw, rh); col(ren, GOLD, 255); fill(ren, rx, ry, 2 * sc, rh); }
-        if (focus && sub) { col(ren, EDGE, 255); fill(ren, rx, ry, 2 * sc, rh); }
+        if (focus && sub) { col(ren, armed ? CRIMSON : save ? WARM_EDGE : COOL_EDGE, 255); fill(ren, rx, ry, 2 * sc, rh); }
         lw = text(u, ren, r->label, rx + pad, mid(ry, rh, sc), sc, TEXT, 255, mw - 2 * pad);
-        if (r->it->hint) {                           /* the hotkey, where every row has it */
+        aw = 3 * sc;
+        if (armed) {                                 /* #163: in place of the hotkey and the time */
+            const char *msg = arm_text(u);
+            int x0 = rx + pad + lw + 2 * MENUFONT_W * sc, x1 = rx + mw - pad - aw - MENUFONT_W * sc;
+            int ms = fit_all(msg, sc, x1 - x0), w = tw(msg, ms);
+            if (w > x1 - x0) w = x1 - x0;
+            if (w > 0) text(u, ren, msg, x1 - w, mid(ry, rh, ms), ms, ARM_TXT, 255, w);
+        } else if (r->it->hint) {                    /* the hotkey, where every row has it */
             int hw = tw(r->it->hint, sc), hx = rx + rw - L->value_w - pad - hw;
             if (hx > rx + pad + lw + 2 * MENUFONT_W * sc) text(u, ren, r->it->hint, hx, mid(ry, rh, sc), sc, DIM, 200, hw);
         }
         col(ren, GOLD, 255); tri(ren, rx + mw - pad, cy, 3 * sc, +1);
-        aw = 3 * sc;
         quick_square(u, ren, i, focus && sub, 0, sc, 2 * sc);
     }
-    /* the quick slot's time ("empty" or when), right-aligned before the arrow, smaller when it must be */
-    if (r->value[0]) {
+    /* the quick slot's time ("empty" or when), right-aligned before the arrow, smaller when it must be;
+     * #163: in the square's colour (save gold, load teal) */
+    if (r->value[0] && !armed) {
         int vx0 = L->mobile ? rx + pad + lw + 2 * MENUFONT_W * sc : rx + mw - L->value_w + L->quick_w;
         int vx1 = rx + mw - pad - aw - MENUFONT_W * sc, vs = fit_all(r->value, sc, vx1 - vx0);
         int w = tw(r->value, vs);
         if (w > vx1 - vx0) w = vx1 - vx0;
-        if (w > 0) text(u, ren, r->value, vx1 - w, mid(ry, rh, vs), vs, r->quick ? TEAL : OFF, 255, w);
+        if (w > 0) text(u, ren, r->value, vx1 - w, mid(ry, rh, vs), vs, r->quick ? (save ? GOLD : TEAL) : OFF, 255, w);
     }
 }
 
@@ -399,6 +507,7 @@ void menu_ui_draw(MenuUI *u, const MenuHost *h, SDL_Renderer *ren)
 {
     if (!u->m.open || !font_ready(u, ren)) return;
     menu_refresh(&u->m, h);                          /* live values: a hotkey pressed while it is up shows at once */
+    if (menu_armed(&u->m) && SDL_GetTicks() - u->arm_t >= MENU_ARM_MS) menu_disarm(&u->m);   /* #163: the confirm ran out */
     relayout(u, ren);
     const MenuLayout *L = &u->L;
     SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
@@ -432,11 +541,16 @@ void menu_ui_draw(MenuUI *u, const MenuHost *h, SDL_Renderer *ren)
         int leg = page >= MP_LEG_ITEMS && page <= MP_LEG_ENEMIES;     /* #149: the legend's pages */
         const MenuRow *cr = cur >= 0 && cur < u->m.nrows ? &u->m.row[cur] : NULL;
         int save = cr && cr->it->kind == MK_SPLIT && cr->it->id == MI_SAVE_SLOT;
-        const char *help = page == MP_QUIT ? "Enter: choose   Esc: back   Q: quit"
+        /* #163: Esc closes (remembering the place), Backspace / Left go up a page */
+        const char *help = page == MP_QUIT ? "Enter: choose   Esc: keep playing   Q: quit"
                          : leg ? "Up/Down PgUp/PgDn: scroll  Left/Right: entry"
+                         : armed_row(u, cur) ? (u->arm_src == MENU_SRC_MOUSE ? "Click again: overwrite   elsewhere: cancel"
+                                              : u->arm_src == MENU_SRC_PAD ? "A again: overwrite   other buttons: cancel"
+                                              : "Enter again: overwrite   other keys: cancel")
                          : cr && cr->it->kind == MK_SPLIT && u->m.sub ? (save ? "Enter: quick save   Left: back to the row" : "Enter: quick load   Left: back to the row")
-                         : cr && cr->it->kind == MK_SPLIT && cr->quick ? (save ? "Enter: open   Right: quick save   Esc: back" : "Enter: open   Right: quick load   Esc: back")   /* #160 */
-                               : "Arrows: move / change   Enter: OK   Esc: back";
+                         : cr && cr->it->kind == MK_SPLIT && cr->quick ? (save ? "Enter: open   Right: quick save   Esc: close" : "Enter: open   Right: quick load   Esc: close")   /* #160 */
+                         : u->m.depth > 0 ? "Enter: OK   Left/Bksp: back   Esc: close"
+                               : "Arrows: move / change   Enter: OK   Esc: close";
         int sc = s, hw = tw(help, sc);
         text(u, ren, help, L->px + (L->pw - hw) / 2, mid(L->py + L->ph - L->footer_h, L->footer_h, sc), sc, DIM, 220, L->pw - 8 * s);
     }
@@ -459,6 +573,7 @@ static int nav(MenuUI *u, const MenuHost *h, int n)
 static int press(MenuUI *u, const MenuHost *h, int i, int part, int x)
 {
     if (part == MH_TITLE_BACK) return nav(u, h, MN_BACK);
+    if (part == MH_OUTSIDE) return nav(u, h, MN_CLOSE);           /* #163: a tap outside the panel closes it, remembering */
     if (i < 0) return MR_NONE;
     if (part == MH_LEFT) return menu_step(&u->m, h, i, -1);
     if (part == MH_RIGHT) return menu_step(&u->m, h, i, +1);
@@ -478,9 +593,8 @@ static void to_out(SDL_Window *win, const MenuUI *u, int *x, int *y)
     if (ww > 0 && wh > 0 && u->out_w > 0) { *x = *x * u->out_w / ww; *y = *y * u->out_h / wh; }
 }
 
-int menu_ui_event(MenuUI *u, const MenuHost *h, const SDL_Event *e, SDL_Window *win, SDL_Renderer *ren)
+static int event(MenuUI *u, const MenuHost *h, const SDL_Event *e, SDL_Window *win, SDL_Renderer *ren)
 {
-    if (!u->m.open) return -1;
     if (!u->out_w) relayout(u, ren);
     switch (e->type) {
     case SDL_KEYDOWN:
@@ -497,7 +611,10 @@ int menu_ui_event(MenuUI *u, const MenuHost *h, const SDL_Event *e, SDL_Window *
             if (e->key.repeat) return MR_NONE;
             if (e->key.keysym.mod & KMOD_ALT) return -1;   /* Alt+Enter stays fullscreen */
             return nav(u, h, MN_OK);
-        case SDLK_ESCAPE: case SDLK_BACKSPACE: case SDLK_AC_BACK:
+        case SDLK_ESCAPE: case SDLK_AC_BACK:          /* #163: Esc and Android Back close it, remembering the place */
+            if (e->key.repeat) return MR_NONE;
+            return nav(u, h, MN_CLOSE);
+        case SDLK_BACKSPACE:                          /* ...Backspace goes up a page, as the round back button */
             if (e->key.repeat) return MR_NONE;
             return nav(u, h, MN_BACK);
         default: return -1;
@@ -510,6 +627,7 @@ int menu_ui_event(MenuUI *u, const MenuHost *h, const SDL_Event *e, SDL_Window *
         case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: return nav(u, h, MN_RIGHT);
         case SDL_CONTROLLER_BUTTON_A:          return nav(u, h, MN_OK);
         case SDL_CONTROLLER_BUTTON_B:          return nav(u, h, MN_BACK);
+        case SDL_CONTROLLER_BUTTON_BACK:       return nav(u, h, MN_CLOSE);     /* #163: Back / View closes it, remembering */
         case SDL_CONTROLLER_BUTTON_START:      menu_ui_hide(u); return MR_CLOSE;
         case SDL_CONTROLLER_BUTTON_LEFTSHOULDER:  for (int k = 0; k < u->L.nvis - 1; k++) nav(u, h, MN_UP); return MR_MOVED;     /* a page at a time (#149) */
         case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: for (int k = 0; k < u->L.nvis - 1; k++) nav(u, h, MN_DOWN); return MR_MOVED;
@@ -526,19 +644,27 @@ int menu_ui_event(MenuUI *u, const MenuHost *h, const SDL_Event *e, SDL_Window *
     }
     case SDL_MOUSEBUTTONDOWN: {
         if (e->button.which == SDL_TOUCH_MOUSEID) return MR_NONE;
-        if (e->button.button == SDL_BUTTON_RIGHT || e->button.button == SDL_BUTTON_X1) return nav(u, h, MN_BACK);
+        if (e->button.button == SDL_BUTTON_RIGHT) return nav(u, h, MN_BACK);
+        if (e->button.button == SDL_BUTTON_X1) return nav(u, h, MN_CLOSE);     /* #163: the mouse's Back button, as Esc */
         if (e->button.button != SDL_BUTTON_LEFT) return MR_NONE;
         int x = e->button.x, y = e->button.y, part;
         to_out(win, u, &x, &y);
         int i = menu_hit(&u->L, &u->m, x, y, &part);
+        if (part == MH_OUTSIDE) { u->mout = 1; return MR_NONE; }      /* #163: closes on the release, if still outside */
         if (part == MH_TRACK) { u->mdrag = 1; u->frow = i; }
         u->keep_top = 1;
         return press(u, h, i, part, x);
     }
-    case SDL_MOUSEBUTTONUP:
+    case SDL_MOUSEBUTTONUP: {
         if (e->button.which == SDL_TOUCH_MOUSEID) return MR_NONE;
         u->mdrag = 0;
-        return MR_NONE;
+        if (e->button.button != SDL_BUTTON_LEFT || !u->mout) return MR_NONE;
+        u->mout = 0;
+        int x = e->button.x, y = e->button.y, part;
+        to_out(win, u, &x, &y);
+        menu_hit(&u->L, &u->m, x, y, &part);
+        return part == MH_OUTSIDE ? nav(u, h, MN_CLOSE) : MR_NONE;
+    }
     case SDL_MOUSEWHEEL:
         if (e->wheel.which == SDL_TOUCH_MOUSEID) return MR_NONE;
         u->keep_top = 1;
@@ -582,5 +708,20 @@ int menu_ui_event(MenuUI *u, const MenuHost *h, const SDL_Event *e, SDL_Window *
     }
     default: return -1;
     }
+}
+/* #163: which input an event is (the armed row's text names it), and when an arming happened */
+int menu_ui_event(MenuUI *u, const MenuHost *h, const SDL_Event *e, SDL_Window *win, SDL_Renderer *ren)
+{
+    if (!u->m.open) return -1;
+    int src = MENU_SRC_KEY;
+    switch (e->type) {
+    case SDL_CONTROLLERBUTTONDOWN: src = MENU_SRC_PAD; break;
+    case SDL_FINGERDOWN: case SDL_FINGERUP: case SDL_FINGERMOTION: src = MENU_SRC_TOUCH; break;
+    case SDL_MOUSEBUTTONDOWN: case SDL_MOUSEBUTTONUP: case SDL_MOUSEMOTION: case SDL_MOUSEWHEEL: src = MENU_SRC_MOUSE; break;
+    default: break;
+    }
+    int r = event(u, h, e, win, ren);
+    if (r == MR_ARMED) { u->arm_src = src; u->arm_t = SDL_GetTicks(); }
+    return r;
 }
 #endif

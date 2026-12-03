@@ -1575,6 +1575,7 @@ static int mh_get(void *ctx, int id, int arg)
     case MI_TOUCH_HAPTICS: return a->haptics;
     case MI_ORIENTATION:   return a->landscape;
     case MI_LEG_HIDE:      return a->legend_hide;
+    case MI_SAVE_SLOT:     return menu_slot_time(a, arg, NULL, 0) != 0;   /* #163: the quick save would overwrite: confirm first */
     default:               return 0;
     }
 }
@@ -1686,12 +1687,14 @@ static int mh_act(void *ctx, int id, int arg)
 {
     App *a = ctx;
     switch (id) {
-    case MI_SAVE_SLOT: statekeys_request(&a->sk, &a->sh, STATE_REQ_SAVE, arg); return 1;
-    case MI_LOAD_SLOT: statekeys_request(&a->sk, &a->sh, STATE_REQ_LOAD, arg); return 1;
-    case MI_MAP:       a->paused = 0; mv_toggle(a, a->menu_g); return 1;
-    case MI_QUIT:      a->quit = 1; return 1;
-    case MI_RESTORE:   a->restore_req = 1; return 1;   /* #154: F7 without a keyboard; the dialog opens at the next step */
-    default:           return 0;
+    /* #163: an action that leaves the menu forgets its place (the next Esc / Back opens on Resume),
+     * except the map: closing the map and pressing Back again comes back to where it was */
+    case MI_SAVE_SLOT: statekeys_request(&a->sk, &a->sh, STATE_REQ_SAVE, arg); return MENU_ACT_CLOSE;
+    case MI_LOAD_SLOT: statekeys_request(&a->sk, &a->sh, STATE_REQ_LOAD, arg); return MENU_ACT_CLOSE;
+    case MI_MAP:       a->paused = 0; mv_toggle(a, a->menu_g); return MENU_ACT_KEEP;
+    case MI_QUIT:      a->quit = 1; return MENU_ACT_CLOSE;
+    case MI_RESTORE:   a->restore_req = 1; return MENU_ACT_CLOSE;   /* #154: F7 without a keyboard; the dialog opens at the next step */
+    default:           return MENU_ACT_STAY;
     }
 }
 
@@ -1758,7 +1761,8 @@ static void menu_setup(App *a)
     a->menu_host = h;
 }
 
-/* Esc / Back / pad Start: open the menu (= pause), or close it (= resume) */
+/* Esc / Back / pad Start: open the menu (= pause), or close it (= resume).  #163: closing it
+ * remembers its page and row (menu_ui_hide parks it), so the next Esc / Back reopens right there */
 static void menu_toggle(App *a)
 {
     if (a->paused) { menu_ui_hide(&a->menu); a->paused = 0; }
@@ -1779,8 +1783,7 @@ static void legend_toggle(App *a)
     a->paused = 1; touch_release(&a->touch);
     a->menu.m.show = (a->menu.m.show & ~MENU_SHOW_MODERN) | (a->modern_ui ? MENU_SHOW_MODERN : 0);
     a->legend_dirty = 1;
-    menu_ui_show(&a->menu, &a->menu_host);
-    menu_open_page(&a->menu.m, &a->menu_host, MP_LEGEND);
+    menu_ui_show_page(&a->menu, &a->menu_host, MP_LEGEND);
     title_apply(a);
 }
 

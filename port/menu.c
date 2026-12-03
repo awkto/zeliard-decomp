@@ -39,7 +39,7 @@ static const MenuItem p_save[] = {
     { MK_ACTION, MI_SAVE_SLOT,  7, "Slot 7", 0, 0, 0, 0, 0, "Ctrl+7", NULL },
     { MK_ACTION, MI_SAVE_SLOT,  8, "Slot 8", 0, 0, 0, 0, 0, "Ctrl+8", NULL },
     { MK_ACTION, MI_SAVE_SLOT,  9, "Slot 9", 0, 0, 0, 0, 0, "Ctrl+9", NULL },
-    { MK_BACK,   MI_NONE,       0, "Back",   0, 0, 0, 0, 0, "Esc", NULL },
+    { MK_BACK,   MI_NONE,       0, "Back",   0, 0, 0, 0, 0, "Bksp", NULL },
 };
 static const MenuItem p_load[] = {
     { MK_ACTION, MI_LOAD_SLOT, -1, "Quick load", 0, 0, 0, 0, 0, "Ctrl+\\", NULL },
@@ -52,7 +52,7 @@ static const MenuItem p_load[] = {
     { MK_ACTION, MI_LOAD_SLOT,  7, "Slot 7", 0, 0, 0, 0, 0, "Alt+7", NULL },
     { MK_ACTION, MI_LOAD_SLOT,  8, "Slot 8", 0, 0, 0, 0, 0, "Alt+8", NULL },
     { MK_ACTION, MI_LOAD_SLOT,  9, "Slot 9", 0, 0, 0, 0, 0, "Alt+9", NULL },
-    { MK_BACK,   MI_NONE,       0, "Back",   0, 0, 0, 0, 0, "Esc", NULL },
+    { MK_BACK,   MI_NONE,       0, "Back",   0, 0, 0, 0, 0, "Bksp", NULL },
 };
 static const MenuItem p_display[] = {
     { MK_CHOICE, MI_FILTER,     0, "Filter",           0, 0, 6, 1, 0, "F3", NULL },
@@ -65,13 +65,13 @@ static const MenuItem p_display[] = {
     { MK_TOGGLE, MI_FULLSCREEN, 0, "Fullscreen",       0, 0, 1, 1, D, "F11", NULL },
     { MK_CHOICE, MI_ORIENTATION, 0, "Orientation",     0, 0, 1, 1, M, NULL, NULL },
     { MK_CHOICE, MI_VIDEO,      0, "Video driver",     0, 0, 5, 1, 0, NULL, NULL },
-    { MK_BACK,   MI_NONE,       0, "Back",             0, 0, 0, 0, 0, "Esc", NULL },
+    { MK_BACK,   MI_NONE,       0, "Back",             0, 0, 0, 0, 0, "Bksp", NULL },
 };
 static const MenuItem p_audio[] = {
     { MK_TOGGLE, MI_MUSIC,     0, "Music",         0, 0, 1, 1, 0, "F1", NULL },
     { MK_TOGGLE, MI_SFX,       0, "Sound effects", 0, 0, 1, 1, 0, "F2", NULL },
     { MK_CHOICE, MI_AUDIO_DEV, 0, "Sound device",  0, 0, 2, 1, 0, NULL, NULL },
-    { MK_BACK,   MI_NONE,      0, "Back",          0, 0, 0, 0, 0, "Esc", NULL },
+    { MK_BACK,   MI_NONE,      0, "Back",          0, 0, 0, 0, 0, "Bksp", NULL },
 };
 static const MenuItem p_game[] = {
     { MK_SLIDER, MI_SPEED, 0, "Speed",         0, 0, 9, 1, 0, "F9", NULL },
@@ -84,13 +84,13 @@ static const MenuItem p_game[] = {
     { MK_INFO,   MI_TEXT,  0, "Combo attack",  0, 0, 0, 0, M, NULL, "gold button" },
     { MK_INFO,   MI_TEXT,  0, "Auto-fire",     0, 0, 0, 0, M, NULL, "hold SWORD" },
     { MK_INFO,   MI_TEXT,  0, "Fast-forward",  0, 0, 0, 0, M, NULL, "hold FF" },
-    { MK_BACK,   MI_NONE,  0, "Back",          0, 0, 0, 0, 0, "Esc", NULL },
+    { MK_BACK,   MI_NONE,  0, "Back",          0, 0, 0, 0, 0, "Bksp", NULL },
 };
 /* #144: the original's own bugs, each fixed only when asked for, and opt-in changes to its pacing (off = the original) */
 static const MenuItem p_fixes[] = {
     { MK_TOGGLE, MI_FIX_FEATHER, 0, "Feather to last sage", 0, 0, 1, 1, 0, NULL, NULL },
     { MK_TOGGLE, MI_FAST_TALK,   0, "Fast shops & talk",    0, 0, 1, 1, 0, NULL, NULL },
-    { MK_BACK,   MI_NONE,        0, "Back",                 0, 0, 0, 0, 0, "Esc", NULL },
+    { MK_BACK,   MI_NONE,        0, "Back",                 0, 0, 0, 0, 0, "Bksp", NULL },
 };
 static const MenuItem p_controls[] = {
     { MK_CHOICE,   MI_TOUCH_MODE,    0, "Touch controls",     0, 0,  2,  1, M, NULL, NULL },
@@ -101,7 +101,7 @@ static const MenuItem p_controls[] = {
     { MK_TOGGLE,   MI_TOUCH_HAPTICS, 0, "Vibrate on press",   0, 0,  1,  1, M, NULL, NULL },
     { MK_TOGGLE,   MI_SPEED_STRIP,   0, "Speed buttons",      0, 0,  1,  1, M, NULL, NULL },   /* #154: the - SPEED + strip (Modern UI) */
     { MK_INFOLIST, MI_KEYS,          0, "",                   0, 0,  0,  0, D, NULL, NULL },
-    { MK_BACK,     MI_NONE,          0, "Back",               0, 0,  0,  0, 0, "Esc", NULL },
+    { MK_BACK,     MI_NONE,          0, "Back",               0, 0,  0,  0, 0, "Bksp", NULL },
 };
 /* #149: the legend.  Each page is one MK_INFOLIST the host fills from legend.c. */
 static const MenuItem p_legend[] = {
@@ -112,16 +112,16 @@ static const MenuItem p_legend[] = {
     { MK_SUBMENU, MI_NONE,     0, "Bosses",            MP_LEG_BOSSES,  0, 0, 0, 0, NULL, NULL },
     { MK_SUBMENU, MI_NONE,     0, "Enemies",           MP_LEG_ENEMIES, 0, 0, 0, 0, NULL, NULL },
     { MK_TOGGLE,  MI_LEG_HIDE, 0, "Hide unreached",    0,              0, 1, 1, 0, NULL, NULL },
-    { MK_BACK,    MI_NONE,     0, "Back",              0,              0, 0, 0, 0, "Esc", NULL },
+    { MK_BACK,    MI_NONE,     0, "Back",              0,              0, 0, 0, 0, "Bksp", NULL },
 };
 #define LEG_PAGE(name, id) static const MenuItem name[] = { \
     { MK_INFOLIST, id,      0, "",     0, 0, 0, 0, 0, NULL, NULL }, \
-    { MK_BACK,     MI_NONE, 0, "Back", 0, 0, 0, 0, 0, "Esc", NULL }, }
+    { MK_BACK,     MI_NONE, 0, "Back", 0, 0, 0, 0, 0, "Bksp", NULL }, }
 LEG_PAGE(p_leg_items, MI_LEG_ITEMS);   LEG_PAGE(p_leg_arms, MI_LEG_ARMS);     LEG_PAGE(p_leg_spells, MI_LEG_SPELLS);
 LEG_PAGE(p_leg_towns, MI_LEG_TOWNS);   LEG_PAGE(p_leg_bosses, MI_LEG_BOSSES); LEG_PAGE(p_leg_enemies, MI_LEG_ENEMIES);
 
 static const MenuItem p_quit[] = {
-    { MK_BACK,   MI_NONE, 0, "No, keep playing", 0, 0, 0, 0, 0, "Esc", NULL },
+    { MK_ACTION, MI_RESUME, 0, "No, keep playing", 0, 0, 0, 0, 0, "Esc", NULL },   /* #163: resumes (it used to go up) */
     { MK_ACTION, MI_QUIT, 0, "Yes, quit",        0, 0, 0, 0, 0, "Q", NULL },
 };
 
@@ -220,7 +220,7 @@ void menu_refresh(Menu *m, const MenuHost *h)
         memset(r, 0, sizeof *r);
         r->it = &it[i];
         snprintf(r->label, sizeof r->label, "%s", it[i].label);
-        if (it[i].kind == MK_TOGGLE || it[i].kind == MK_CHOICE || it[i].kind == MK_SLIDER) r->v = get(h, &it[i]);
+        if (it[i].kind == MK_TOGGLE || it[i].kind == MK_CHOICE || it[i].kind == MK_SLIDER || it[i].kind == MK_SPLIT) r->v = get(h, &it[i]);   /* #163: a split row's: its quick action overwrites */
         value_text(h, &it[i], r->value, sizeof r->value);
         r->enabled = !(h && h->enabled) || it[i].kind == MK_BACK || it[i].kind == MK_SUBMENU || it[i].kind == MK_SPLIT ||
                      h->enabled(h->ctx, it[i].id, it[i].arg);
@@ -237,6 +237,7 @@ void menu_refresh(Menu *m, const MenuHost *h)
         }
     }
     if (*c >= m->nrows || m->row[*c].it->kind != MK_SPLIT || !m->row[*c].quick) m->sub = 0;   /* #160: the square went dim */
+    if (!m->sub || !m->row[*c].v) m->armed = 0;                    /* #163: ...or has nothing left to overwrite */
 }
 
 /* #160: is the focus on the cursor row's quick square? */
@@ -268,6 +269,7 @@ static void enter_page(Menu *m, const MenuHost *h, int page)
     m->cur[m->depth] = 0;
     m->top[m->depth] = 0;
     m->sub = 0;
+    m->armed = 0;
     menu_refresh(m, h);
     m->cur[m->depth] = first_row(m);
 }
@@ -275,14 +277,26 @@ static void enter_page(Menu *m, const MenuHost *h, int page)
 void menu_open(Menu *m, const MenuHost *h)
 {
     m->open = 1;
+    m->armed = 0;
+    if (m->parked && m->depth >= 0 && m->depth < MENU_DEPTH) {   /* #163: where it was closed */
+        m->parked = 0;
+        menu_refresh(m, h);                         /* the rows may have changed meanwhile: the cursor is clamped */
+        return;
+    }
+    m->parked = 0;
     m->depth = 0;
     enter_page(m, h, MP_MAIN);
 }
 
-void menu_close(Menu *m) { m->open = 0; m->depth = 0; }
+void menu_close(Menu *m) { m->open = 0; m->depth = 0; m->sub = 0; m->armed = 0; m->parked = 0; }
+void menu_park(Menu *m) { if (m->open) m->parked = 1; m->open = 0; m->armed = 0; }
+
+int  menu_armed(const Menu *m) { return m->open && m->armed && on_quick(m); }
+void menu_disarm(Menu *m) { m->armed = 0; }
 
 void menu_open_page(Menu *m, const MenuHost *h, int page)
 {
+    m->parked = 0;
     menu_open(m, h);
     if (page <= MP_MAIN || page >= MP_COUNT) return;
     m->depth = 1;
@@ -291,9 +305,10 @@ void menu_open_page(Menu *m, const MenuHost *h, int page)
 
 static int back(Menu *m, const MenuHost *h)
 {
-    if (m->depth == 0) { menu_close(m); return MR_CLOSE; }
+    if (m->depth == 0) { menu_park(m); return MR_CLOSE; }     /* #163: Back on the main page closes it, remembering the row */
     m->depth--;
     m->sub = 0;
+    m->armed = 0;
     menu_refresh(m, h);
     return MR_PAGE;
 }
@@ -321,6 +336,15 @@ static int change(Menu *m, const MenuHost *h, int i, int dir)
     return MR_CHANGED;
 }
 
+/* #163: an action's result: close forgetting the place, close keeping it (the map), or stay */
+static int acted(Menu *m, const MenuHost *h, int r)
+{
+    if (r == MENU_ACT_KEEP) { menu_park(m); return MR_CLOSE; }
+    if (r) { menu_close(m); return MR_CLOSE; }
+    menu_refresh(m, h);
+    return MR_CHANGED;
+}
+
 static int ok(Menu *m, const MenuHost *h, int i)
 {
     const MenuRow *r = &m->row[i];
@@ -329,9 +353,7 @@ static int ok(Menu *m, const MenuHost *h, int i)
     switch (it->kind) {
     case MK_ACTION:
         if (it->id == MI_RESUME) { menu_close(m); return MR_CLOSE; }
-        if (h && h->act && h->act(h->ctx, it->id, it->arg)) { menu_close(m); return MR_CLOSE; }
-        menu_refresh(m, h);
-        return MR_CHANGED;
+        return acted(m, h, h && h->act ? h->act(h->ctx, it->id, it->arg) : MENU_ACT_STAY);
     case MK_SPLIT:                                                /* #160: the row's main part opens its page */
     case MK_SUBMENU:
         if (m->depth + 1 >= MENU_DEPTH) return MR_NONE;
@@ -359,20 +381,22 @@ static int jump_head(Menu *m, int dir)
     return MR_NONE;
 }
 
-/* #160: a split row's square: the host's action, closing the menu when it asks (as an MK_ACTION row) */
+/* #160: a split row's square: the host's action, closing the menu when it asks (as an MK_ACTION row).
+ * #163: when it would overwrite something (the row's v) the first press only arms it. */
 static int quick(Menu *m, const MenuHost *h, int i)
 {
     const MenuRow *r = &m->row[i];
     if (r->it->kind != MK_SPLIT || !r->quick) return MR_NONE;
-    if (h && h->act && h->act(h->ctx, r->it->id, r->it->arg)) { menu_close(m); return MR_CLOSE; }
-    menu_refresh(m, h);
-    return MR_CHANGED;
+    if (r->v && !m->armed) { m->armed = 1; return MR_ARMED; }
+    m->armed = 0;
+    return acted(m, h, h && h->act ? h->act(h->ctx, r->it->id, r->it->arg) : MENU_ACT_STAY);
 }
 
 static int move(Menu *m, int dir)
 {
     int c = m->cur[m->depth];
     m->sub = 0;                                               /* #160: a row is entered on its main part */
+    m->armed = 0;
     for (int i = 1; i <= m->nrows; i++) {
         int j = c + dir * i;
         if (j < 0 || j >= m->nrows) return MR_NONE;           /* no wrap: the ends are a wall, scrolling stays readable */
@@ -386,6 +410,7 @@ int menu_nav(Menu *m, const MenuHost *h, int nav)
     if (!m->open) return MR_NONE;
     if (!m->nrows) menu_refresh(m, h);
     int c = m->cur[m->depth];
+    if (nav != MN_OK) m->armed = 0;                           /* #163: anything but the confirm disarms */
     switch (nav) {
     case MN_UP:   return move(m, -1);
     case MN_DOWN: return move(m, +1);
@@ -413,6 +438,10 @@ int menu_nav(Menu *m, const MenuHost *h, int nav)
     }
     case MN_OK:   return c >= m->nrows ? MR_NONE : on_quick(m) ? quick(m, h, c) : ok(m, h, c);
     case MN_BACK: return back(m, h);
+    case MN_CLOSE:                                            /* #163: close, remembering the place */
+        if (menu_page(m) == MP_QUIT) menu_close(m);           /* ...but on the Quit confirm it is "No, keep playing" */
+        else menu_park(m);
+        return MR_CLOSE;
     default:      return MR_NONE;
     }
 }
@@ -425,6 +454,7 @@ int menu_focus_sub(Menu *m, int i, int sub)
     if (m->cur[m->depth] == i && m->sub == sub) return MR_NONE;
     m->cur[m->depth] = i;
     m->sub = sub;
+    m->armed = 0;                                             /* #163: the focus left the armed square */
     return MR_MOVED;
 }
 int menu_activate(Menu *m, const MenuHost *h, int i)
@@ -432,11 +462,13 @@ int menu_activate(Menu *m, const MenuHost *h, int i)
     if (i < 0 || i >= m->nrows || !focusable(&m->row[i])) return MR_NONE;
     m->cur[m->depth] = i;
     m->sub = 0;
+    m->armed = 0;
     return ok(m, h, i);
 }
 int menu_quick(Menu *m, const MenuHost *h, int i)
 {
     if (i < 0 || i >= m->nrows || !focusable(&m->row[i]) || m->row[i].it->kind != MK_SPLIT || !m->row[i].quick) return MR_NONE;
+    if (m->cur[m->depth] != i || !m->sub) m->armed = 0;      /* #163: armed is the focused square's */
     m->cur[m->depth] = i;
     m->sub = 1;
     return quick(m, h, i);
@@ -445,6 +477,7 @@ int menu_step(Menu *m, const MenuHost *h, int i, int dir)
 {
     if (i < 0 || i >= m->nrows || !focusable(&m->row[i])) return MR_NONE;
     m->cur[m->depth] = i;
+    m->sub = 0; m->armed = 0;
     return change(m, h, i, dir < 0 ? -1 : +1);
 }
 int menu_set_value(Menu *m, const MenuHost *h, int i, int v)
@@ -455,6 +488,7 @@ int menu_set_value(Menu *m, const MenuHost *h, int i, int v)
     int st = it->step ? it->step : 1;
     v = clampi(it->lo + (v - it->lo + st / 2) / st * st, it->lo, it->hi);
     m->cur[m->depth] = i;
+    m->sub = 0; m->armed = 0;
     if (v == get(h, it)) return MR_NONE;
     set(h, it, v);
     menu_refresh(m, h);
@@ -588,6 +622,7 @@ int menu_track_value(const MenuLayout *L, const MenuItem *it, int i, int x)
 int menu_hit(const MenuLayout *L, const Menu *m, int x, int y, int *part)
 {
     *part = MH_NONE;
+    if (x < L->px || x >= L->px + L->pw || y < L->py || y >= L->py + L->ph) { *part = MH_OUTSIDE; return -1; }   /* #163 */
     if (L->mobile) {
         long dx = x - L->back_x, dy = y - L->back_y, r = L->back_r + L->back_r / 2;
         if (dx * dx + dy * dy <= r * r) { *part = MH_TITLE_BACK; return -1; }

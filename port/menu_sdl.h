@@ -30,12 +30,19 @@ typedef struct MenuUI {
     int         fdown, fx0, fy0, frow, fpart, fdrag, fscrolled, fscroll_px;
     int         mdrag;                  /* the mouse is dragging row frow's slider */
     int         keep_top;               /* a drag or the wheel set the scroll; the cursor need not be shown */
+    int         mout;                   /* #163: the mouse button went down outside the panel */
+    int         arm_src;                /* #163: the input that armed the quick save (MENU_SRC_*): the row names it */
+    Uint32      arm_t;                  /* #163: when the quick save square was armed (SDL_GetTicks) */
 } MenuUI;
+
+enum { MENU_SRC_KEY = 0, MENU_SRC_PAD, MENU_SRC_MOUSE, MENU_SRC_TOUCH };
+#define MENU_ARM_MS 2000                /* #163: an armed quick save disarms itself after this long */
 
 void menu_ui_init(MenuUI *u, int layout);
 int  menu_ui_open(const MenuUI *u);
-void menu_ui_show(MenuUI *u, const MenuHost *h);       /* open on Resume */
-void menu_ui_hide(MenuUI *u);
+void menu_ui_show(MenuUI *u, const MenuHost *h);       /* open on Resume, or where it was closed (#163) */
+void menu_ui_show_page(MenuUI *u, const MenuHost *h, int page);   /* open on `page` (the legend's L key), fresh */
+void menu_ui_hide(MenuUI *u);                          /* close remembering the place (#163: menu_park) */
 
 /* Feed one SDL event while the menu is open; returns MR_* (MR_CLOSE: it
  * closed, resume), or -1 when the event is not the menu's (the caller may
